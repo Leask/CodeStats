@@ -404,7 +404,6 @@ avoids the repeated “configured in Build, missing or outdated at runtime” ca
 Variables and Secrets are both read through `env`, but Secrets hide credential
 values. After a previously missing GitHub token is added, the next request
 retries that configuration error; ordinary failures keep their normal cooldown.
-No Cron Trigger or GitHub Actions sync workflow is created automatically.
 
 ## Optional background refresh
 
@@ -422,22 +421,17 @@ cooldowns remain respected. Choose an interval that fits upstream limits;
 Codex imports retain their original observation time.
 
 On **Workers**, the scheduled handler refreshes only the configured profile and
-`DEFAULT_RANGE`. Opt in by adding this top-level block to `wrangler.jsonc` and
-deploying it yourself:
+`DEFAULT_RANGE`. The schedule in `wrangler.jsonc` runs every hour at minute 00 UTC.
 
 ```jsonc
 {
-    // Merge into the existing configuration; preserve its vars and bindings.
     "triggers": {
-        "crons": ["0 */6 * * *"]
+        "crons": ["0 * * * *"]
     }
 }
 ```
 
-That expression runs every six hours in UTC. Keep the existing binding and
-migration. No trigger is shipped or deployed automatically. For an existing
-trigger, set `"crons": []` and deploy to disable it; merely removing the key does
-not disable a previously installed trigger.
+Set `"crons": []` and deploy to disable the trigger.
 [Cloudflare Cron Triggers](https://developers.cloudflare.com/workers/configuration/cron-triggers/),
 [Wrangler trigger configuration](https://developers.cloudflare.com/workers/wrangler/configuration/#triggers).
 

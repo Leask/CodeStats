@@ -239,12 +239,12 @@ to select the configured Anthropic organization. [Profiles and source views](doc
 
 ## Cache, freshness and privacy
 
-Every source keeps its own last successful snapshot. The default refresh interval
-is six hours; a failed refresh preserves previous values and timestamps, with a
+Every source keeps its own last successful snapshot. The default cache freshness
+window is six hours. A failed refresh preserves previous values and timestamps, with a
 fifteen-minute retry cooldown. Public username profiles collect **on demand only**;
-visiting one never enrolls it in a background schedule. Configured profiles can
-optionally refresh on a Node process interval or a separately configured Worker
-Cron Trigger. Both are opt-in; see [refresh options](docs/DEPLOYMENT.md#optional-background-refresh).
+visiting one never enrolls it in a background schedule. The Worker refreshes
+its configured profile hourly. Node supports an optional refresh interval.
+See [refresh options](docs/DEPLOYMENT.md#optional-background-refresh).
 A first installation needs one successful fetch before it can
 serve fallback data. Codex imports keep the **observation time**, rather than
 becoming fresh when a visitor loads the image. GitHub's image proxy can add its
