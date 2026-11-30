@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { constants } from 'node:fs';
-import { access, chmod, lstat, mkdir, open, writeFile } from 'node:fs/promises';
+import { access, chmod, lstat, mkdir, open, realpath, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -60,10 +60,17 @@ const existing = launchctl('print', target);
 if (existing.status === 0 && /state = running/.test(existing.stdout)) {
     throw new Error('This sync is running. Let it finish before reinstalling.');
 }
+let node = process.execPath;
+const stableNode = '/opt/homebrew/bin/node';
+try {
+    if (await realpath(stableNode) === await realpath(node)) {
+        node = stableNode;
+    }
+} catch { /* Other Node installations use their explicit executable. */ }
 const config = {
     Label: service,
     ProgramArguments: ['/usr/bin/lockf', '-k', '-s', '-t', '0', lock,
-        process.execPath, worker],
+        node, worker],
     WorkingDirectory: project,
     EnvironmentVariables: { HOME: home },
     StartCalendarInterval: { Minute: minute },
