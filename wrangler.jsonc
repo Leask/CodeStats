@@ -10,7 +10,7 @@
     "preview_urls": false,
     "vars": {
         "GITHUB_USERNAME": "Leask",
-        "GITHUB_VISIBILITY": "all",
+        "GITHUB_VISIBILITY": "public",
         "GITHUB_REPOSITORY_AFFILIATIONS": "OWNER,COLLABORATOR,ORGANIZATION_MEMBER",
         "GITHUB_INCLUDE_FORKS": "true",
         "GITHUB_INCLUDE_OWN_CONTRIBUTIONS": "true",

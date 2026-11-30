@@ -111,11 +111,15 @@ function repositoryPath(username: string, page: number): string {
 }
 
 /** Only a validated next-page indication is used; URLs are constructed locally. */
-function hasNext(headers: Headers, username: string, page: number): boolean {
+function hasNext(headers: Headers, username: string, ownerId: number,
+    page: number): boolean {
     const header = headers.get('link');
     if (!header) return false;
     let next = false;
     const relations = new Set<string>();
+    const expected = new URL(repositoryPath(username, page + 1), ORIGIN);
+    // GitHub may canonicalize pagination links to the profile owner's ID.
+    const ownerPath = `/user/${ownerId}/repos`;
     for (const part of header.split(',')) {
         const match = part.trim().match(/^<([^>]+)>;\s*rel="(next|prev|first|last)"$/);
         if (!match || relations.has(match[2])) {
@@ -128,9 +132,10 @@ function hasNext(headers: Headers, username: string, page: number): boolean {
         } catch {
             throw new UpstreamError('GitHub public pagination URL is invalid.');
         }
-        const expected = new URL(repositoryPath(username, page + 1), ORIGIN);
+        const sameRepositoryList = url.pathname === ownerPath
+            || url.pathname.toLowerCase() === expected.pathname.toLowerCase();
         if (url.origin !== ORIGIN || url.username || url.password || url.hash
-            || url.pathname.toLowerCase() !== expected.pathname.toLowerCase()
+            || !sameRepositoryList
             || [...url.searchParams.keys()].some(key => !expected.searchParams.has(key))
             || [...url.searchParams].length !== 5
             || ['type', 'sort', 'direction', 'per_page'].some(key =>
@@ -180,7 +185,7 @@ async function repositoryTotals(client: PublicClient, username: string,
             totals.analyzedForks += Number(repo.fork);
             if (!repo.fork) totals.forks = count(totals.forks + forks);
         }
-        const next = hasNext(response.headers, username, page);
+        const next = hasNext(response.headers, username, ownerId, page);
         if (!next) {
             if (ids.size !== expected) {
                 throw new UpstreamError('GitHub public repository inventory changed during refresh.');

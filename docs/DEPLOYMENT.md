@@ -18,7 +18,7 @@ accounts and credentials are not inherited, even when the ID matches the owner.
 | GitHub | Username; optional owner classic PAT/OAuth token for full data | Public REST or token-bound GraphQL | Public REST or token-bound GraphQL |
 | WakaTime | Public username/range; optional owner OAuth fallback or token-only identity | Direct API collection | Direct API collection |
 | Codex | Optional bare public ID; account login/sync required for usage | Read enabled local account aggregates | Receive enabled aggregate-only imports |
-| OpenRouter | Management key | Direct account analytics | Direct account analytics |
+| OpenRouter | Management key on the local collector | Direct account analytics | Receive signed aggregate imports |
 | Anthropic API | Organization Admin key | Direct organization usage API | Direct organization usage API |
 
 GitHub has separate repository and personal-activity caches. These are two
@@ -45,6 +45,35 @@ publishing partial totals. Anonymous calls share the outgoing IP's
 [60 requests/hour limit](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api)
 and [10 Search requests/minute limit](https://docs.github.com/en/rest/search/search#rate-limit).
 The cache is important when one instance serves many public names.
+
+For public repository and language statistics with a read-only token, choose
+**Public repositories** when creating a [fine-grained PAT](https://github.com/settings/personal-access-tokens/new)
+and leave additional permissions unselected. Set `GITHUB_VISIBILITY=public`
+and store the token in `GITHUB_TOKEN`. Repository and language statistics use
+GraphQL, while indexed public commit totals use the anonymous REST collector.
+
+For more repository statistics, use the optional local private metadata collector.
+Keep `GITHUB_VISIBILITY=public` and retain the public-only `GITHUB_TOKEN` binding.
+Create a separate fine-grained PAT for the desired user or organization, with
+only **Metadata: Read**. An organization can enforce its own expiration and
+approval requirements. Use the personal PAT on Flora to collect owner-scoped
+private repository counts, stars, forks, and language bytes. Personal commits,
+PRs, issues and review metrics continue to use the public collectors.
+
+Create a file named `github-private-sync.json` under
+`~/Library/Application Support/CodeStats/` with permissions `0600`.
+Set `origin` to the HTTPS Worker origin, `username` to the configured GitHub
+login, `resourceOwner` to the PAT's owner scope, `token` to the Metadata PAT,
+and `syncToken` to 32 random bytes encoded as hexadecimal. The optional
+`includeForks` boolean must match `GITHUB_INCLUDE_FORKS` and defaults to true.
+Install just the `syncToken` value as the Worker's `GITHUB_PRIVATE_SYNC_TOKEN`
+secret. Run `npm run build:github-private-worker`, then run
+`node bin/github-private-sync.mjs`. The publisher signs the aggregate, checks
+the saved observation, and keeps the PAT and repository identities on Flora.
+Explicit public profiles remain limited to public data.
+[GitHub Metadata permissions](https://docs.github.com/en/rest/authentication/permissions-required-for-fine-grained-personal-access-tokens#repository-permissions-for-metadata).
+
+#### Legacy full activity mode
 
 For the best full card, configure the account name and an owner-bound token.
 Create a [classic PAT](https://github.com/settings/tokens/new) belonging to the
@@ -146,16 +175,17 @@ Codex snapshot's age. The current implementation does not scrape a
 
 ### OpenRouter
 
-Set `OPENROUTER_API_KEY` to an OpenRouter **Management key**. An ordinary inference
-key can be valid for model calls while lacking access to account token analytics.
-A Management key has administrative capabilities; CodeStats uses it only for a
-read-only analytics query and never puts it in card output.
+For a local Node.js service, set `OPENROUTER_API_KEY` to an OpenRouter
+**Management key** in its private environment. For a Cloudflare Worker, configure
+the [local OpenRouter sync](AI-USAGE.md#openrouter) and install the separate
+`OPENROUTER_SYNC_TOKEN` as a Worker Secret. The Management key stays on the
+collection machine.
 
 The collector makes one unfiltered daily aggregate query for tokens and request
 counts across the account. Its default interval is the **last 367 completed UTC
 days**, not lifetime. Today's partial UTC day is excluded. Optionally set the
-nonsecret `OPENROUTER_USAGE_SINCE=YYYY-MM-DD` to a shorter interval; this collector
-rejects intervals longer than 367 days rather than silently truncating them.
+local sync setting `since`, or `OPENROUTER_USAGE_SINCE=YYYY-MM-DD` on Node.js,
+for a shorter interval. The collector rejects intervals longer than 367 days.
 The card's Tokens/day and Tokens/week are interval averages, including inactive
 days. Total prompts counts API requests. See [metric definitions](AI-USAGE.md).
 
@@ -276,7 +306,7 @@ automatically create/install its sync key; the optional `CODEX_USERNAME` belongs
 in `vars`. The sync key is not a deployment input.
 No separate enable flag is required. `DEFAULT_RANGE` may be omitted and defaults
 to `all_time`.
-Set nonsecret options such as `OPENROUTER_USAGE_SINCE` in `vars` only when you
+Set nonsecret options such as `ANTHROPIC_USAGE_SINCE` in `vars` only when you
 want to override the defaults.
 
 Keep the `SNAPSHOTS` binding, class name and existing `v1/new_sqlite_classes`
@@ -291,9 +321,9 @@ chmod 600 .dev.vars
 npm run dev:worker
 ```
 
-Use `.dev.vars` for **secrets only**: GitHub token, optional WakaTime OAuth token,
-OpenRouter Management key and Anthropic Admin key. The Codex bridge manages its
-own sync key. Usernames, enable flags and reporting dates belong in Wrangler
+Use `.dev.vars` for the GitHub token, optional WakaTime OAuth token and Anthropic
+Admin key. Install OpenRouter's import key directly as a Worker Secret. The Codex
+bridge manages its own sync key. Usernames, enable flags and Worker reporting dates belong in Wrangler
 `vars`, not this upload file.
 Neither sample contains real credentials.
 
@@ -325,7 +355,7 @@ To update one credential through a secure prompt or the dashboard:
 npx wrangler secret put GITHUB_TOKEN
 # Only for the services you enabled:
 npx wrangler secret put WAKATIME_TOKEN
-npx wrangler secret put OPENROUTER_API_KEY
+npx wrangler secret put OPENROUTER_SYNC_TOKEN
 npx wrangler secret put ANTHROPIC_ADMIN_KEY
 ```
 
@@ -346,9 +376,8 @@ Use the Node version in `.nvmrc`; leave the repository's bundle settings intact.
 
 The deployment command copies only supported CodeStats settings from the build
 environment into the deployed Worker. Configure provider credentials under
-**Build settings** as Secrets: `GITHUB_TOKEN`, `WAKATIME_TOKEN`,
-`OPENROUTER_API_KEY` and `ANTHROPIC_ADMIN_KEY`. The Codex sync key is managed
-automatically, not entered here. Public settings such as `CODEX_USERNAME` and
+**Build settings** as Secrets where needed for GitHub, WakaTime and Anthropic.
+The Codex and OpenRouter sync keys are managed through the runtime. Public settings such as `CODEX_USERNAME` and
 `WAKATIME_USERNAME` are passed as runtime Variables. Cloudflare build-auth tokens
 and unrelated environment values are never forwarded as Worker bindings.
 
@@ -376,7 +405,7 @@ itself. The unified `npm run deploy` command performs this explicit transfer:
 | Allowlisted nonempty provider secrets | Temporary private JSON passed with `--secrets-file`, creating runtime Secrets |
 | Explicit `--secrets-file` values | Merged in memory; a nonempty file value wins over the same process/Build secret |
 | Missing/empty provider secret values | Omitted from the upload; existing runtime Secrets remain |
-| Legacy `CODEX_SYNC_TOKEN` in Build settings or explicit secret files | Ignored; the sync program owns this key and deployment preserves its runtime Secret |
+| `CODEX_SYNC_TOKEN`, `OPENROUTER_SYNC_TOKEN` and legacy `OPENROUTER_API_KEY` | Omitted from Build environment and secret-file forwarding |
 | Cloudflare Build authentication and unrelated environment variables | Used only by the deployment process; never made Worker bindings |
 
 Public process/Build values override the same keys in `wrangler.jsonc`; explicit
@@ -443,7 +472,7 @@ unless a row says otherwise.
 | Setting | Default / required value | Purpose |
 | --- | --- | --- |
 | `GITHUB_USERNAME` | Empty on Node unless configured | Public account name; token mode must match the owner |
-| `GITHUB_TOKEN` | Optional | Owner-bound classic PAT/OAuth for full GraphQL/private coverage |
+| `GITHUB_TOKEN` | Optional | Fine-grained public-only PAT in `public` mode or owner-bound classic PAT/OAuth for full private coverage |
 | `GITHUB_VISIBILITY` | `all` | Public/private aggregates; `public` is reduced mode |
 | `GITHUB_REPOSITORY_AFFILIATIONS` | `OWNER,COLLABORATOR,ORGANIZATION_MEMBER` | Repository inventory filter |
 | `GITHUB_INCLUDE_FORKS` | `true` | Include fork bytes and owned forks' stars |
@@ -453,8 +482,9 @@ unless a row says otherwise.
 | `DEFAULT_RANGE` | Optional; `all_time` | Initial WakaTime range only; may be omitted on either runtime |
 | `CODEX_USAGE_ENABLED` | Optional override | Omit to auto-enable with a Codex ID/sync secret; `false` disables it, `true` enables local CLI collection without an ID/secret |
 | `CODEX_USERNAME` | Optional bare ID | Enables the configured integration and provides its canonical profile link; does not grant account access |
-| `OPENROUTER_API_KEY` | Optional Management key | Enable account analytics |
-| `OPENROUTER_USAGE_SINCE` | Last 367 completed UTC days | Optional shorter `YYYY-MM-DD` start |
+| `OPENROUTER_API_KEY` | Optional local Management key | Enable account analytics on Node.js |
+| `OPENROUTER_SYNC_TOKEN` | Optional dedicated runtime secret | Accept signed OpenRouter aggregate imports |
+| `OPENROUTER_USAGE_SINCE` | Last 367 completed UTC days | Optional shorter `YYYY-MM-DD` start on Node.js |
 | `ANTHROPIC_ADMIN_KEY` | Optional organization Admin key | Auto-enable organization API usage; not a Claude Pro/Max subscription |
 | `ANTHROPIC_USAGE_SINCE` | Last 30 completed UTC days | Optional organization-usage `YYYY-MM-DD` UTC start date |
 | `FRESH_SECONDS` | `21600` | Six-hour freshness interval; minimum 60 seconds |
@@ -513,8 +543,8 @@ After deployment:
 
 `/health` establishes HTTP runtime readiness, not successful authentication to all
 five providers. Its configuration booleans are `githubTokenConfigured`,
-`wakatimeTokenConfigured`, `codexUsageEnabled`, `openrouterTokenConfigured`
-and `anthropicTokenConfigured`.
+`wakatimeTokenConfigured`, `codexUsageEnabled`, `openrouterTokenConfigured`,
+`openrouterSyncConfigured` and `anthropicTokenConfigured`.
 They describe credential presence or enable intent, not a verified Codex login,
 successful sync or upstream access. They contain no tokens or hashes; the source
 snapshots are the collection evidence.
@@ -535,7 +565,7 @@ Last-good data still requires the application and its storage to be reachable.
 | Codex unavailable/stale on Worker | Current version deployed, local Codex/Wrangler login, correct Worker in `wrangler.jsonc`, one successful sync; remove an explicit disable override |
 | Automatic Codex key install fails | Keep its private saved key, verify Wrangler login/configured Worker, then retry the same sync command |
 | Codex import rejected | Newer observation, HTTPS origin, matching separate secret of at least 32 characters |
-| OpenRouter inference works but usage fails | Use a Management key; ordinary inference credentials are insufficient |
+| OpenRouter usage is unavailable | Check the local Management key, Worker sync key and most recent verified import |
 | OpenRouter differs from website lifetime total | The card uses its labeled completed-day analytics interval, not the private profile page |
 | Anthropic API usage unavailable | Configure an organization Admin key, check organization access and the requested UTC interval; a normal inference key or Claude Pro/Max subscription is insufficient |
 | README image broken | Public HTTPS endpoint, no authentication gate, correct domain, no key in URL |

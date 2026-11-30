@@ -182,12 +182,15 @@ describe('shared snapshot failure responses', () => {
         const request = new Request('https://test.invalid/health');
         const missing = await handler.fetch(request, settings);
         expect(JSON.parse(await missing.text()).configuration).toEqual({
-            githubTokenConfigured: false, wakatimeTokenConfigured: false,
+            githubTokenConfigured: false, githubPrivateSyncConfigured: false,
+            wakatimeTokenConfigured: false,
             codexUsageEnabled: false, openrouterTokenConfigured: false,
+            openrouterSyncConfigured: false,
             anthropicTokenConfigured: false,
         });
         const configured = await handler.fetch(request, {
             ...settings, GITHUB_TOKEN: 'isolated-github-fixture',
+            GITHUB_PRIVATE_SYNC_TOKEN: 'isolated-github-private-sync-fixture',
             WAKATIME_TOKEN: 'isolated-waka-fixture',
             OPENROUTER_API_KEY: 'isolated-openrouter-fixture',
             ANTHROPIC_ADMIN_KEY: 'isolated-anthropic-fixture',
@@ -196,8 +199,10 @@ describe('shared snapshot failure responses', () => {
         expect(configured.headers.get('cache-control')).toBe('no-store');
         const body = await configured.text();
         expect(JSON.parse(body).configuration).toEqual({
-            githubTokenConfigured: true, wakatimeTokenConfigured: true,
+            githubTokenConfigured: true, githubPrivateSyncConfigured: true,
+            wakatimeTokenConfigured: true,
             codexUsageEnabled: true, openrouterTokenConfigured: true,
+            openrouterSyncConfigured: false,
             anthropicTokenConfigured: true,
         });
         expect(body).not.toContain('isolated-');

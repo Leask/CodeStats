@@ -8,13 +8,14 @@ import { codexUsageEnabled, publicSettings } from './profile';
 import type { ProfileSelection } from './profile';
 import { fetchWakaTime } from './wakatime';
 import { MISSING_GITHUB_TOKEN } from './errors';
-import { fetchAnthropicUsage, fetchOpenRouterUsage } from './ai-usage';
+import { fetchAnthropicUsage } from './ai-usage';
 import type { AIUsageData, Fetcher, Range, Settings, WakaData } from './types';
 import { resolveWakaTimeUsername } from './wakatime';
 import { UpstreamError } from './errors';
 
 interface UsageLoaders {
     codex?: () => Promise<AIUsageData>;
+    openrouter?: () => Promise<AIUsageData>;
     wakatime?: (range: Range) => Promise<WakaData>;
 }
 
@@ -61,6 +62,7 @@ export function createProfileCache(
     const options = repositoryOptions(env);
     // Retain the v6 key so old last-good data survives the count upgrade.
     const authenticated = Boolean(env.GITHUB_TOKEN?.trim());
+    const fullActivity = authenticated && env.GITHUB_VISIBILITY === 'all';
     const githubEnabled = Boolean(env.GITHUB_USERNAME.trim() || env.GITHUB_TOKEN?.trim());
     const wakaEnabled = Boolean(env.WAKATIME_USERNAME.trim() || env.WAKATIME_TOKEN?.trim());
     const githubKey = authenticated ? ['github:repositories:v6',
@@ -71,15 +73,14 @@ export function createProfileCache(
         ...(githubEnabled ? {
             github: () => authenticated ? fetchGitHub(env, fetcher)
                 : fetchPublicGitHub(env, fetcher),
-            githubActivity: () => authenticated ? fetchGitHubActivity(env, fetcher)
+            githubActivity: () => fullActivity ? fetchGitHubActivity(env, fetcher)
                 : fetchPublicGitHubActivity(env, fetcher),
         } : {}),
         ...(wakaEnabled ? {
             wakatime: usageLoaders.wakatime ?? (range => fetchWakaTime(env, range, fetcher)),
         } : {}),
         aiUsage: {
-            ...(env.OPENROUTER_API_KEY?.trim()
-                ? { openrouter: () => fetchOpenRouterUsage(env, fetcher) } : {}),
+            ...(usageLoaders.openrouter ? { openrouter: usageLoaders.openrouter } : {}),
             ...(env.ANTHROPIC_ADMIN_KEY?.trim()
                 ? { anthropic: () => fetchAnthropicUsage(env, fetcher) } : {}),
             ...(codexUsageEnabled(env) && usageLoaders.codex
@@ -90,13 +91,15 @@ export function createProfileCache(
         retrySeconds: seconds(env.RETRY_SECONDS, 900, 60),
         githubKey,
         githubCollectionVersion: 7,
-        githubActivityKey: authenticated
-            ? `github:activity:${env.GITHUB_VISIBILITY ?? 'public'}:v3:`
+        githubActivityKey: fullActivity
+            ? 'github:activity:all:v3:'
                 + (env.GITHUB_INCLUDE_OWN_CONTRIBUTIONS ?? 'true')
             : 'github:activity:public-rest:v1',
         githubActivityCollectionVersion: 3,
         importedCodexUsage: codexUsageEnabled(env)
             && !usageLoaders.codex,
+        importedOpenRouterUsage: Boolean(env.OPENROUTER_SYNC_TOKEN?.trim())
+            && !usageLoaders.openrouter,
         aiUsageKeys: {
             // Keep the legacy key so older snapshots remain available while
             // collectionVersion 3 refreshes the daily token/request summary.
@@ -160,7 +163,7 @@ export function createPublicProfileCache(
                 ? 'Codex public profiles require sign-in to view usage. Use a configured account or aggregate sync.'
                 : 'Provide a Codex ID for its public profile link; usage still requires account access.'); },
             openrouter: async () => { throw new UpstreamError(
-                'OpenRouter has no anonymous username usage API. Use a configured account with a Management key.',
+                'OpenRouter has no anonymous username usage API. Use configured aggregate collection.',
             ); },
             anthropic: async () => { throw new UpstreamError(
                 'Anthropic API usage requires a configured organization Admin key; public IDs do not authorize access.',

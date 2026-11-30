@@ -9,6 +9,7 @@ import { RANGES } from './types';
 import type { ReadOptions, SnapshotCache } from './cache';
 import type { Env, Range, StatsSnapshot } from './types';
 import { UpstreamError } from './errors';
+import { GitHubPrivateStore } from './github-private-import';
 
 /** Stable profile object; scope-specific GitHub keys preserve WakaTime data. */
 export class SnapshotStore extends DurableObject<Env> {
@@ -18,9 +19,12 @@ export class SnapshotStore extends DurableObject<Env> {
     private readers = 0;
     private publicCache?: SnapshotCache;
     private baseCache?: SnapshotCache;
+    private readonly githubPrivate: GitHubPrivateStore;
 
     constructor(private readonly state: DurableObjectState, env: Env) {
         super(state, env);
+        this.githubPrivate = new GitHubPrivateStore(this.state.storage,
+            env.GITHUB_USERNAME, env.FRESH_SECONDS);
     }
 
     private matches(identity: string): boolean {
@@ -72,7 +76,7 @@ export class SnapshotStore extends DurableObject<Env> {
 
     async fetch(request: Request): Promise<Response> {
         const url = new URL(request.url);
-        if (!['/', '/public', '/codex'].includes(url.pathname)) {
+        if (!['/', '/public', '/codex', '/openrouter', '/github-private'].includes(url.pathname)) {
             return new Response('Not found', { status: 404 });
         }
         let selection: ProfileSelection;
@@ -97,6 +101,35 @@ export class SnapshotStore extends DurableObject<Env> {
                 return Response.json({ saved: true });
             } catch {
                 return new Response('Invalid Codex aggregate import.', { status: 400 });
+            }
+        }
+        if (url.pathname === '/openrouter') {
+            if (request.method !== 'POST' || url.search) {
+                return new Response('Invalid import request.', { status: 400 });
+            }
+            try {
+                await this.configuredBase().saveOpenRouterUsage(await request.json());
+                return Response.json({ saved: true });
+            } catch (error) {
+                return error instanceof UpstreamError || error instanceof SyntaxError
+                    ? new Response('Invalid, expired or repeated OpenRouter aggregate import.',
+                        { status: 400 })
+                    : new Response('OpenRouter aggregate storage is unavailable.', { status: 503 });
+            }
+        }
+        if (url.pathname === '/github-private') {
+            if (request.method !== 'POST' || url.search || !this.env.GITHUB_PRIVATE_SYNC_TOKEN) {
+                return new Response('Invalid import request.', { status: 400 });
+            }
+            try {
+                await this.githubPrivate.save(await request.json());
+                return Response.json({ saved: true });
+            } catch (error) {
+                return error instanceof UpstreamError || error instanceof SyntaxError
+                    ? new Response('Invalid, expired or repeated GitHub private import.',
+                        { status: 400 })
+                    : new Response('GitHub private aggregate storage is unavailable.',
+                        { status: 503 });
             }
         }
         if (request.method !== 'GET' || isPublic && url.searchParams.has('force')) {
@@ -126,7 +159,8 @@ export class SnapshotStore extends DurableObject<Env> {
                 }
                 return result;
             });
-        return Response.json(value);
+        return Response.json(!isPublic && this.env.GITHUB_PRIVATE_SYNC_TOKEN?.trim()
+            ? await this.githubPrivate.merge(value) : value);
     }
 }
 
@@ -161,6 +195,26 @@ const handler = createHandler(snapshot, async (env, payload) => {
         body: JSON.stringify(payload),
     });
     if (!response.ok) throw new UpstreamError('Could not save the Codex observation.');
+}, async (env, payload) => {
+    const id = env.SNAPSHOTS.idFromName(profileIdentity(env));
+    const response = await env.SNAPSHOTS.get(id).fetch('https://snapshot.internal/openrouter', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+    });
+    if (response.status === 400) {
+        throw new UpstreamError('Invalid, expired or repeated OpenRouter aggregate import.');
+    }
+    if (!response.ok) throw new Error('Could not save the OpenRouter observation.');
+}, async (env, payload) => {
+    const id = env.SNAPSHOTS.idFromName(profileIdentity(env));
+    const response = await env.SNAPSHOTS.get(id).fetch('https://snapshot.internal/github-private', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+    });
+    if (response.status === 400) {
+        throw new UpstreamError('Invalid, expired or repeated GitHub private import.');
+    }
+    if (!response.ok) throw new Error('Could not save the GitHub private observation.');
 });
 
 export default {

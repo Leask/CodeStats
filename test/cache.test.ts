@@ -156,7 +156,7 @@ describe('durable last-good snapshots', () => {
             .toEqual(old);
     });
 
-    it('profile cache reuses its existing v6 key on a count-upgrade failure', async () => {
+    it('retains the v6 repository snapshot while refreshing public activity', async () => {
         const storage = new MemoryStorage();
         const now = new Date().toISOString();
         const saved = <T>(data: T): SourceSnapshot<T> => ({
@@ -168,20 +168,22 @@ describe('durable last-good snapshots', () => {
         const old = { ...github, collectionVersion: 6 as const };
         await storage.put(key, saved(old));
         await storage.put('wakatime:all_time', saved(waka));
-        await storage.put('github:activity:public:v3:true', saved({
-            ...activity, collectionVersion: 3,
-        }));
         const settings: Settings = {
             GITHUB_USERNAME: 'test', WAKATIME_USERNAME: 'test',
             GITHUB_TOKEN: 'isolated-fixture-token',
+            GITHUB_VISIBILITY: 'public',
             DEFAULT_RANGE: 'all_time', FRESH_SECONDS: '21600',
             RETRY_SECONDS: '900',
         };
         const pending: Promise<unknown>[] = [];
-        let calls = 0;
-        const engine = createProfileCache(storage, settings, async () => {
-            calls++;
-            throw new Error('Unexpected upstream request.');
+        const requests: Array<{ url: string; authorization: string | null }> = [];
+        const engine = createProfileCache(storage, settings, async (input, init) => {
+            const url = new URL(String(input));
+            requests.push({ url: url.pathname,
+                authorization: new Headers(init?.headers).get('Authorization') });
+            return url.pathname === '/search/commits'
+                ? Response.json({ total_count: 45, incomplete_results: false })
+                : new Response(null, { status: 503 });
         });
         const before = await engine.read('all_time', promise => pending.push(promise));
         expect(before.github.data).toEqual(old);
@@ -192,7 +194,15 @@ describe('durable last-good snapshots', () => {
         expect(after.github.lastSuccessAt).toBe(now);
         expect(after.github.lastError).toBeTruthy();
         expect(after.wakatime.data).toEqual(waka);
-        expect(calls).toBe(1);
+        expect(after.githubActivity?.data).toMatchObject({
+            visibility: 'public', commits: 45, contributionsByYear: [],
+        });
+        expect(requests).toHaveLength(2);
+        expect(requests).toEqual(expect.arrayContaining([
+            { url: '/graphql', authorization: 'Bearer isolated-fixture-token' },
+            { url: '/search/commits', authorization: null },
+        ]));
+        expect(await storage.get('github:activity:public-rest:v1')).toBeDefined();
         expect([...storage.values.keys()].filter(value =>
             value.startsWith('github:repositories:'))).toEqual([key]);
     });

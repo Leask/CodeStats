@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -13,6 +14,7 @@ assert.equal(config.minify, false);
 const directory = await mkdtemp(join(tmpdir(), 'codestats-worker-browser-'));
 const origin = 'https://codestats.test';
 const syncToken = 'isolated-sync-fixture-not-a-secret'.repeat(2);
+const openrouterSyncToken = '9f'.repeat(32);
 const mf = new Miniflare({
     ...convertV4MiniflareOptions({
         name: 'codestats-worker-browser-test', rootPath: process.cwd(),
@@ -24,26 +26,10 @@ const mf = new Miniflare({
         bindings: { ...config.vars, GITHUB_USERNAME: 'test',
             WAKATIME_USERNAME: 'test', CODEX_USAGE_ENABLED: 'true',
             CODEX_SYNC_TOKEN: syncToken,
-            OPENROUTER_API_KEY: 'isolated-management-fixture',
+            OPENROUTER_SYNC_TOKEN: openrouterSyncToken,
             ANTHROPIC_ADMIN_KEY: 'isolated-anthropic-fixture' },
         outboundService: async request => {
             const url = new URL(request.url);
-            if (url.hostname === 'openrouter.ai') {
-                assert.equal(url.pathname, '/api/v1/analytics/query');
-                assert.equal(request.headers.get('authorization'),
-                    'Bearer isolated-management-fixture');
-                const query = await request.json();
-                assert.deepEqual(query.metrics, ['tokens_total', 'request_count']);
-                assert.equal(query.dimensions, undefined);
-                assert.equal(query.granularity, 'day');
-                assert.equal((Date.parse(query.time_range.end)
-                    - Date.parse(query.time_range.start)) / 86_400_000, 367);
-                return Response.json({ data: {
-                    data: [{ date__day: query.time_range.start.slice(0, 10),
-                        tokens_total: '42000', request_count: '1234' }],
-                    metadata: { row_count: 1, truncated: false },
-                } });
-            }
             if (url.hostname === 'api.anthropic.com') {
                 assert.equal(url.pathname, '/v1/organizations/usage_report/messages');
                 assert.equal(request.method, 'GET');
@@ -100,6 +86,20 @@ try {
     checks.codexImportRequiresSecret = (await upload('wrong')).status === 401;
     checks.codexAggregateImported = (await upload(syncToken)).status === 200;
     checks.codexOldObservationRejected = (await upload(syncToken)).status === 400;
+    const observedAt = new Date().toISOString();
+    const end = Date.parse(observedAt.slice(0, 10));
+    const body = JSON.stringify({
+        observedAt, since: new Date(end - 367 * 86_400_000).toISOString(),
+        until: new Date(end).toISOString(), totalTokens: 42000, totalPrompts: 1234,
+        longestStreakDays: 1,
+    });
+    const signature = createHmac('sha256', openrouterSyncToken)
+        .update('codestats-openrouter-v1\n').update(body).digest('hex');
+    const routerUpload = await mf.dispatchFetch(origin + '/api/usage/openrouter', {
+        method: 'POST', headers: { 'Content-Type': 'application/json',
+            'X-CodeStats-Signature': 'sha256=' + signature }, body,
+    });
+    assert.equal(routerUpload.status, 200);
     const imported = await (await mf.dispatchFetch(origin + '/api/stats')).json();
     checks.codexObservationAgePreserved = imported.aiUsage.codex.lastSuccessAt
         === observation.observedAt;
@@ -116,7 +116,7 @@ try {
     checks.fiveSourcesSelected = JSON.stringify(imported.selectedSources)
         === JSON.stringify(['github', 'wakatime', 'codex', 'openrouter', 'anthropic']);
     checks.usageCredentialsNotPublished = !JSON.stringify(imported).includes(syncToken)
-        && !JSON.stringify(imported).includes('isolated-management-fixture')
+        && !JSON.stringify(imported).includes(openrouterSyncToken)
         && !JSON.stringify(imported).includes('isolated-anthropic-fixture')
         && !JSON.stringify(imported).includes('fixture-private-field-must-not-persist');
     const html = await (await mf.dispatchFetch(origin + '/build')).text();

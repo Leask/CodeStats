@@ -33,6 +33,7 @@ type Clock = number | (() => number);
 const DAY_MS = 86_400_000;
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
 const MAX_PAGES = 32;
+export const OPENROUTER_MAX_DAYS = 367;
 
 function object(value: unknown, label: string): JsonObject {
     if (!value || typeof value !== 'object' || Array.isArray(value)) {
@@ -180,12 +181,12 @@ export async function fetchOpenRouterUsage(
     if (!env.OPENROUTER_API_KEY?.trim()) {
         throw new UpstreamError('Configure an OpenRouter Management key for usage.');
     }
-    const range = window(env.OPENROUTER_USAGE_SINCE, now, true, 367,
+    const range = window(env.OPENROUTER_USAGE_SINCE, now, true, OPENROUTER_MAX_DAYS,
         'OpenRouter');
     const since = Date.parse(range.since);
     const until = Date.parse(range.until);
     const days = (until - since) / DAY_MS;
-    if (days > 367) {
+    if (days > OPENROUTER_MAX_DAYS) {
         throw new UpstreamError('OpenRouter usage start exceeds the 367-day query limit.');
     }
     const request = client('OpenRouter', fetcher);
@@ -243,6 +244,14 @@ export async function fetchOpenRouterUsage(
         streak = (daily.get(day) ?? 0) > 0 ? streak + 1 : 0;
         longestStreakDays = Math.max(longestStreakDays, streak);
     }
+    return summarizeOpenRouterUsage(range, totalTokens, totalPrompts, longestStreakDays);
+}
+
+export function summarizeOpenRouterUsage(
+    range: { since: string; until: string; period: string },
+    totalTokens: number, totalPrompts: number, longestStreakDays: number,
+): AIUsageData {
+    const days = (Date.parse(range.until) - Date.parse(range.since)) / DAY_MS;
     const averageDailyTokens = totalTokens / days;
     return {
         collectionVersion: 3,

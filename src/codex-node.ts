@@ -45,7 +45,7 @@ export function readCodexUsage(
 ): Promise<CodexUsageReading> {
     return new Promise((accept, reject) => {
         const environment = { ...process.env };
-        for (const key of ['CODEX_SYNC_TOKEN', 'OPENROUTER_API_KEY',
+        for (const key of ['CODEX_SYNC_TOKEN', 'OPENROUTER_API_KEY', 'OPENROUTER_SYNC_TOKEN',
             'ANTHROPIC_ADMIN_KEY', 'GITHUB_TOKEN', 'GH_TOKEN', 'WAKATIME_TOKEN']) {
             delete environment[key];
         }

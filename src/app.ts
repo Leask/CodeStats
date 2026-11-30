@@ -3,7 +3,10 @@ import {
 } from './render';
 import { RANGES } from './types';
 import type { CardOptions, Range, Settings, StatsSnapshot } from './types';
-import { CODEX_IMPORT_PATH, importCodexRequest } from './usage-import';
+import {
+    CODEX_IMPORT_PATH, importCodexRequest, importOpenRouterRequest, OPENROUTER_IMPORT_PATH,
+} from './usage-import';
+import { GITHUB_PRIVATE_IMPORT_PATH, importGitHubPrivateRequest } from './github-private-import';
 import { codexUsageEnabled, resolveProfile } from './profile';
 import type { ProfileSelection } from './profile';
 import type { ReadOptions } from './cache';
@@ -48,6 +51,8 @@ export function createHandler<Config extends Settings>(
     readSnapshot: (env: Config, range: Range, selection: ProfileSelection,
         options: ReadOptions) => Promise<StatsSnapshot>,
     saveCodex?: (env: Config, payload: unknown) => Promise<void>,
+    saveOpenRouter?: (env: Config, payload: unknown) => Promise<void>,
+    saveGitHubPrivate?: (env: Config, payload: unknown) => Promise<void>,
 ) {
     return {
         async fetch(request: Request, env: Config): Promise<Response> {
@@ -59,6 +64,25 @@ export function createHandler<Config extends Settings>(
                 }
                 return importCodexRequest(request, env,
                     payload => saveCodex(env, payload));
+            }
+            if (url.pathname === OPENROUTER_IMPORT_PATH && saveOpenRouter) {
+                if (url.search) {
+                    return new Response('OpenRouter imports target the configured account; '
+                        + 'query selectors are not supported.', {
+                        status: 400, headers: { 'Cache-Control': 'no-store' },
+                    });
+                }
+                return importOpenRouterRequest(request, env,
+                    payload => saveOpenRouter(env, payload));
+            }
+            if (url.pathname === GITHUB_PRIVATE_IMPORT_PATH && saveGitHubPrivate) {
+                if (url.search) {
+                    return new Response('GitHub private imports target the configured account.', {
+                        status: 400, headers: { 'Cache-Control': 'no-store' },
+                    });
+                }
+                return importGitHubPrivateRequest(request, env,
+                    payload => saveGitHubPrivate(env, payload));
             }
             if (!['GET', 'HEAD'].includes(request.method)) {
                 return new Response('Method not allowed', {
@@ -87,9 +111,11 @@ export function createHandler<Config extends Settings>(
                     service: 'CodeStats', runtime: 'ready',
                     configuration: {
                         githubTokenConfigured: Boolean(env.GITHUB_TOKEN?.trim()),
+                        githubPrivateSyncConfigured: Boolean(env.GITHUB_PRIVATE_SYNC_TOKEN?.trim()),
                         wakatimeTokenConfigured: Boolean(env.WAKATIME_TOKEN?.trim()),
                         codexUsageEnabled: codexUsageEnabled(env),
                         openrouterTokenConfigured: Boolean(env.OPENROUTER_API_KEY?.trim()),
+                        openrouterSyncConfigured: Boolean(env.OPENROUTER_SYNC_TOKEN?.trim()),
                         anthropicTokenConfigured: Boolean(env.ANTHROPIC_ADMIN_KEY?.trim()),
                     },
                 }, { headers: { 'Cache-Control': 'no-store' } });
@@ -164,7 +190,7 @@ export function createHandler<Config extends Settings>(
                                 data.aiUsage[service] = unavailable(service === 'codex'
                                     ? 'Codex usage requires access to that account; a public ID is not authorization.'
                                     : service === 'openrouter'
-                                    ? 'OpenRouter usage requires a configured account Management key.'
+                                    ? 'OpenRouter usage requires configured aggregate collection.'
                                     : 'Anthropic API usage requires a configured organization Admin key.');
                             }
                         }

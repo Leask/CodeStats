@@ -23,6 +23,10 @@ export function codexUsageEnabled(env: Settings): boolean {
         || Boolean(env.CODEX_USERNAME?.trim() || env.CODEX_SYNC_TOKEN?.trim());
 }
 
+export function openRouterUsageEnabled(env: Settings): boolean {
+    return Boolean(env.OPENROUTER_SYNC_TOKEN?.trim() || env.OPENROUTER_API_KEY?.trim());
+}
+
 const ACCOUNT_PARAMETERS = ['github', 'wakatime', 'codex'] as const;
 const PROFILE_PARAMETERS = new Set<string>([...ACCOUNT_PARAMETERS, 'sources']);
 const SECRET_PART = /(?:^|_)(?:token|secret|password|passwd|authorization|credential|credentials|key)(?:_|$)/;
@@ -103,7 +107,7 @@ export function resolveProfile(url: URL, env: Settings): ProfileSelection {
             ? !!accounts.wakatime || !!env.WAKATIME_TOKEN?.trim()
             : service === 'codex'
             ? codexUsageEnabled(env)
-            : service === 'openrouter' ? !!env.OPENROUTER_API_KEY?.trim()
+            : service === 'openrouter' ? openRouterUsageEnabled(env)
             : !!env.ANTHROPIC_ADMIN_KEY?.trim());
     return {
         mode, accounts,

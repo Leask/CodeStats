@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -15,7 +16,7 @@ const config = JSON.parse(await readFile('wrangler.jsonc', 'utf8'));
 const temporary = await mkdtemp(join(tmpdir(), 'codestats-multi-browser-'));
 const syncToken = 'isolated-multi-sync-fixture-not-a-secret'.repeat(2);
 const wakaToken = 'isolated-waka-owner-fixture';
-const routerToken = 'isolated-router-owner-fixture';
+const routerToken = '8e'.repeat(32);
 const anthropicToken = 'isolated-anthropic-owner-fixture';
 const upstreamCalls = [];
 const browserCalls = [];
@@ -81,17 +82,6 @@ async function upstream(request) {
         assert.equal(authorization, null);
         return Response.json(waka(match[1], 360000));
     }
-    if (url.hostname === 'openrouter.ai') {
-        assert.equal(url.pathname, '/api/v1/analytics/query');
-        assert.equal(authorization, 'Bearer ' + routerToken);
-        const query = await request.json();
-        assert.deepEqual(query.metrics, ['tokens_total', 'request_count']);
-        assert.equal(query.granularity, 'day');
-        return Response.json({ data: { data: [{
-            date__day: query.time_range.start.slice(0, 10),
-            tokens_total: '42000000', request_count: '129146',
-        }], metadata: { row_count: 1, truncated: false } } });
-    }
     if (url.hostname === 'api.anthropic.com') {
         assert.equal(url.pathname, '/v1/organizations/usage_report/messages');
         assert.equal(request.method, 'GET');
@@ -123,7 +113,7 @@ const mf = new Miniflare({
         bindings: { ...config.vars, GITHUB_USERNAME: 'owner', GITHUB_TOKEN: '',
             WAKATIME_USERNAME: 'owner', WAKATIME_TOKEN: wakaToken,
             CODEX_USERNAME: 'owner-codex', CODEX_USAGE_ENABLED: 'true',
-            CODEX_SYNC_TOKEN: syncToken, OPENROUTER_API_KEY: routerToken,
+            CODEX_SYNC_TOKEN: syncToken, OPENROUTER_SYNC_TOKEN: routerToken,
             ANTHROPIC_ADMIN_KEY: anthropicToken, AUTO_REFRESH_SECONDS: '0' },
         outboundService: upstream,
     }),
@@ -244,6 +234,19 @@ try {
                 longestRunningTurnSec: 203454, currentStreakDays: 82, longestStreakDays: 109 } }),
     });
     assert.equal(upload.status, 200);
+    const observedAt = new Date().toISOString();
+    const end = Date.parse(observedAt.slice(0, 10));
+    const routerBody = JSON.stringify({
+        observedAt, since: new Date(end - 367 * 86_400_000).toISOString(),
+        until: new Date(end).toISOString(), totalTokens: 42000000,
+        totalPrompts: 129146, longestStreakDays: 1,
+    });
+    const signature = createHmac('sha256', routerToken)
+        .update('codestats-openrouter-v1\n').update(routerBody).digest('hex');
+    assert.equal((await mf.dispatchFetch(origin + '/api/usage/openrouter', {
+        method: 'POST', headers: { 'Content-Type': 'application/json',
+            'X-CodeStats-Signature': 'sha256=' + signature }, body: routerBody,
+    })).status, 200);
     const owner = await json('/api/stats');
     assert.equal(owner.wakatime.data.totalSeconds, 654320);
     assert.equal(owner.aiUsage.codex.data.totalTokens, 131320846898);

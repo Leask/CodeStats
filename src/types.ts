@@ -18,6 +18,7 @@ export interface GitHubData {
     publicRepositories?: number;
     repositories?: number;
     privateRepositories?: number;
+    privateMetadataObservedAt?: string;
     visibility?: 'public' | 'all';
     analyzedRepositories: number;
     stars?: number;
@@ -133,12 +134,14 @@ export interface Settings {
     FRESH_SECONDS: string;
     RETRY_SECONDS: string;
     GITHUB_TOKEN?: string;
+    GITHUB_PRIVATE_SYNC_TOKEN?: string;
     GITHUB_VISIBILITY?: 'public' | 'all';
     GITHUB_REPOSITORY_AFFILIATIONS?: string;
     GITHUB_INCLUDE_FORKS?: string;
     GITHUB_INCLUDE_OWN_CONTRIBUTIONS?: string;
     WAKATIME_TOKEN?: string;
     OPENROUTER_API_KEY?: string;
+    OPENROUTER_SYNC_TOKEN?: string;
     OPENROUTER_USAGE_SINCE?: string;
     ANTHROPIC_ADMIN_KEY?: string;
     ANTHROPIC_USAGE_SINCE?: string;
@@ -148,7 +151,7 @@ export interface Settings {
     AUTO_REFRESH_SECONDS?: string;
 }
 
-export interface Env extends Settings {
+export interface Env extends Omit<Settings, 'OPENROUTER_API_KEY'> {
     SNAPSHOTS: DurableObjectNamespace;
 }
 

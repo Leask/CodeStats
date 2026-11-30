@@ -15,7 +15,7 @@ differ, and the same activity may appear in more than one system.
 | --- | --- | --- |
 | Codex on Node | `CODEX_USERNAME` or `CODEX_USAGE_ENABLED=true`, plus the service user's existing Codex CLI login | Official account/workspace lifetime summary |
 | Codex on a Worker | Run the local sync command; it automatically manages its private sync key | Lifetime summary as of the last imported observation |
-| OpenRouter | `OPENROUTER_API_KEY` containing a Management key | Last 367 completed UTC days, or a shorter configured interval |
+| OpenRouter | Local Management key and signed aggregate import for Workers | Last 367 completed UTC days, or a shorter configured interval |
 | Anthropic API | `ANTHROPIC_ADMIN_KEY` containing an organization Admin key | Last 30 completed UTC days, or the configured UTC start date |
 
 Codex auto-enables from its configured ID or automatically installed sync key. No extra flag is
@@ -151,17 +151,37 @@ Official reference: [account token usage](https://learn.chatgpt.com/docs/app-ser
 
 ## OpenRouter
 
-Set `OPENROUTER_API_KEY` to an OpenRouter **Management key**. Ordinary inference
-keys can report their spending but cannot read the account token analytics used
-here. Management keys have broad administrative privileges; CodeStats calls only
-the read-only analytics query. Keep the key server-side in a Worker Secret or an
-ignored local environment file.
+The collector uses an OpenRouter **Management key** for account analytics. Keep
+it on the collection machine. For a local Node.js service, set
+`OPENROUTER_API_KEY` in its private environment. Use a read-only analytics or
+Management key when your OpenRouter organization supports that scope.
 
-OpenRouter has no supported anonymous username usage API for this integration.
-Public profile requests that select OpenRouter show it as unavailable rather than
-reusing the deployment's key or account totals. Configure the Management key on
-your own instance for the full five-metric row. There is no key field or
-account-usage credential accepted by `/build` or image URL parameters.
+For a Cloudflare Worker, use the local sync program. Store the following fields
+in `~/Library/Application Support/CodeStats/openrouter-sync.json` on macOS with
+mode `0600`.
+
+| Field | Value |
+| --- | --- |
+| `origin` | The deployed CodeStats HTTPS origin |
+| `managementKey` | Your local OpenRouter Management key |
+| `syncToken` | A separate 32-byte random value encoded as 64 hex characters |
+| `since` | Optional start date in `YYYY-MM-DD` format |
+
+Install the same `syncToken` as the Worker's `OPENROUTER_SYNC_TOKEN` through
+**Settings → Variables and Secrets**. On an existing Worker, remove any prior
+`OPENROUTER_API_KEY` from its runtime and Build settings. Build the local sync
+program and run one verified import.
+
+```sh
+npm run build:openrouter-worker
+node bin/openrouter-sync.mjs
+```
+
+On macOS, `npm run install:openrouter:launchagent` sets up a current-user hourly
+sync at minute 07. The sync signs a six-field aggregate and confirms the values
+through the configured Worker's stats endpoint. The Worker rejects invalid,
+expired or repeated observations. Explicit public profile requests have no
+OpenRouter account usage.
 
 ### Card metrics
 
@@ -189,8 +209,9 @@ individual generations or sum a website's top-model list.
 
 By default, the collector requests the last **367 completed UTC days** and labels
 them `Last 367 days`. Today's incomplete UTC day is excluded. To use a shorter
-interval, set `OPENROUTER_USAGE_SINCE=YYYY-MM-DD` at UTC midnight. The label then
-reads `Since YYYY-MM-DD`; the end remains the latest completed UTC day.
+interval, set the local sync configuration's `since` date or set
+`OPENROUTER_USAGE_SINCE=YYYY-MM-DD` for Node.js. The label reads
+`Since YYYY-MM-DD` and the end remains the latest completed UTC day.
 
 The collector supports at most 367 days in a single query. It rejects invalid or
 longer intervals, incomplete/truncated responses, duplicate or out-of-range
@@ -217,9 +238,10 @@ Official references: [analytics query](https://openrouter.ai/docs/api/api-refere
 | Fresh | A current-format observation is within the configured freshness window | Check the source's reporting period before comparing totals |
 | Stale / saved data | A previous observation is still displayed while refresh is due or failing | Keep the cache; fix the source error, or sync Codex again |
 
-For OpenRouter HTTP403, check that the configured credential is a **Management
-key**, not an inference key. For missing Worker credentials, verify runtime
-Secrets rather than build-only secrets. For Codex on Node, verify the service
+For an OpenRouter HTTP 403, verify that the local Management key can run the
+analytics query. For a rejected import, check that the Worker's runtime
+`OPENROUTER_SYNC_TOKEN` matches the local sync token and that the collection
+machine's time is correct. For Codex on Node, verify the service
 user's local Codex login; for a Worker, verify the local Wrangler login, matching
 Worker name/origin and last successful sync. Keep a generated key after an
 installation failure and rerun the same command. Check that an explicit

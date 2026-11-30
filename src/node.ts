@@ -15,7 +15,11 @@ import { RANGES } from './types';
 import type { Fetcher, Range, Settings, StatsSnapshot } from './types';
 import { readCodexUsage } from './codex-node';
 import { normalizeCodexUsage } from './codex-usage';
-import { CODEX_IMPORT_PATH, MAX_USAGE_BODY } from './usage-import';
+import { fetchOpenRouterUsage } from './ai-usage';
+import { CODEX_IMPORT_PATH, MAX_USAGE_BODY, OPENROUTER_IMPORT_PATH } from './usage-import';
+import {
+    GitHubPrivateStore, GITHUB_PRIVATE_IMPORT_PATH, GITHUB_PRIVATE_MAX_BODY,
+} from './github-private-import';
 
 export { readCodexUsage } from './codex-node';
 
@@ -54,8 +58,10 @@ export function settingsFromEnvironment(
         FRESH_SECONDS: environment.FRESH_SECONDS ?? '21600',
         RETRY_SECONDS: environment.RETRY_SECONDS ?? '900',
         GITHUB_TOKEN: environment.GITHUB_TOKEN,
+        GITHUB_PRIVATE_SYNC_TOKEN: environment.GITHUB_PRIVATE_SYNC_TOKEN,
         WAKATIME_TOKEN: environment.WAKATIME_TOKEN,
         OPENROUTER_API_KEY: environment.OPENROUTER_API_KEY,
+        OPENROUTER_SYNC_TOKEN: environment.OPENROUTER_SYNC_TOKEN,
         OPENROUTER_USAGE_SINCE: environment.OPENROUTER_USAGE_SINCE,
         ANTHROPIC_ADMIN_KEY: environment.ANTHROPIC_ADMIN_KEY,
         ANTHROPIC_USAGE_SINCE: environment.ANTHROPIC_USAGE_SINCE,
@@ -77,6 +83,8 @@ export function createNodeService(settings: Settings, options: NodeOptions = {})
     const storage = new SqliteStorage(
         options.dataDirectory ?? resolve('.data'), profileIdentity(configuration),
     );
+    const githubPrivate = new GitHubPrivateStore(storage,
+        configuration.GITHUB_USERNAME, configuration.FRESH_SECONDS);
     const background = new Set<Promise<unknown>>();
     type Prepared = Awaited<ReturnType<typeof prepareConfiguredProfile>>;
     let preparedPromise: Promise<Prepared> | undefined;
@@ -86,9 +94,14 @@ export function createNodeService(settings: Settings, options: NodeOptions = {})
     let closing = false;
     let refreshOperation: Promise<StatsSnapshot> | undefined;
     const publicProfiles = new Map<string, { cache: SnapshotCache; active: number }>();
-    const usageLoaders = { codex: async () => normalizeCodexUsage(
-        await (options.codexReader ?? readCodexUsage)(),
-    ).data };
+    const usageLoaders = {
+        codex: async () => normalizeCodexUsage(
+            await (options.codexReader ?? readCodexUsage)(),
+        ).data,
+        ...(configuration.OPENROUTER_API_KEY?.trim()
+            && !configuration.OPENROUTER_SYNC_TOKEN?.trim()
+            ? { openrouter: () => fetchOpenRouterUsage(configuration, options.fetcher) } : {}),
+    };
     let baseCache: SnapshotCache | undefined;
     const configuredBase = () => baseCache ??= createProfileCache(
         storage, configuration, options.fetcher, usageLoaders,
@@ -208,16 +221,21 @@ export function createNodeService(settings: Settings, options: NodeOptions = {})
         return tracked;
     }
 
-    const handler = createHandler((_env, range, selection, readOptions) =>
-        selection.mode === 'public'
-            ? readPublic(range, selection, readOptions)
-            : readConfigured(range, readOptions),
-    (_env, payload) => configuredBase().saveCodexUsage(payload));
+    const handler = createHandler(async (_env, range, selection, readOptions) => {
+        if (selection.mode === 'public') return readPublic(range, selection, readOptions);
+        const value = await readConfigured(range, readOptions);
+        return configuration.GITHUB_PRIVATE_SYNC_TOKEN?.trim()
+            ? githubPrivate.merge(value) : value;
+    },
+    (_env, payload) => configuredBase().saveCodexUsage(payload),
+    (_env, payload) => configuredBase().saveOpenRouterUsage(payload),
+    (_env, payload) => githubPrivate.save(payload));
     const server: Server = createServer(async (incoming, outgoing) => {
         try {
             const url = new URL(incoming.url ?? '/', 'http://localhost');
             const imports = incoming.method === 'POST'
-                && url.pathname === CODEX_IMPORT_PATH;
+                && [CODEX_IMPORT_PATH, OPENROUTER_IMPORT_PATH, GITHUB_PRIVATE_IMPORT_PATH]
+                    .includes(url.pathname);
             if (!['GET', 'HEAD'].includes(incoming.method ?? 'GET') && !imports) {
                 incoming.resume();
                 outgoing.writeHead(405, { Allow: 'GET, HEAD' });
@@ -227,10 +245,12 @@ export function createNodeService(settings: Settings, options: NodeOptions = {})
             let body: Uint8Array | undefined;
             if (imports) {
                 const chunks: Buffer[] = [];
+                const max = url.pathname === GITHUB_PRIVATE_IMPORT_PATH
+                    ? GITHUB_PRIVATE_MAX_BODY : MAX_USAGE_BODY;
                 let size = 0;
                 for await (const chunk of incoming.iterator({ destroyOnReturn: false })) {
                     size += chunk.length;
-                    if (size > MAX_USAGE_BODY) {
+                    if (size > max) {
                         outgoing.writeHead(413);
                         outgoing.end('Usage payload is too large.');
                         incoming.resume();

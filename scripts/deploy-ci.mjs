@@ -5,8 +5,9 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseEnv } from 'node:util';
 
-const secretNames = ['GITHUB_TOKEN', 'WAKATIME_TOKEN', 'OPENROUTER_API_KEY',
-    'ANTHROPIC_ADMIN_KEY'];
+const secretNames = ['GITHUB_TOKEN', 'WAKATIME_TOKEN', 'ANTHROPIC_ADMIN_KEY'];
+const localSecretNames = ['CODEX_SYNC_TOKEN', 'OPENROUTER_SYNC_TOKEN',
+    'OPENROUTER_API_KEY', 'GITHUB_PRIVATE_SYNC_TOKEN', 'GITHUB_PRIVATE_TOKEN'];
 const variableNames = ['GITHUB_USERNAME', 'WAKATIME_USERNAME', 'CODEX_USERNAME',
     'GITHUB_VISIBILITY', 'GITHUB_REPOSITORY_AFFILIATIONS', 'GITHUB_INCLUDE_FORKS',
     'GITHUB_INCLUDE_OWN_CONTRIBUTIONS', 'DEFAULT_RANGE', 'FRESH_SECONDS',
@@ -45,11 +46,11 @@ async function fileSecrets(filename) {
     }
     if (!data || typeof data !== 'object' || Array.isArray(data)
         || Object.entries(data).some(([name, value]) =>
-            (!secretNames.includes(name) && name !== 'CODEX_SYNC_TOKEN')
+            (!secretNames.includes(name) && !localSecretNames.includes(name))
                 || typeof value !== 'string')) {
         throw new Error('The deployment secrets file must contain only named provider secrets.');
     }
-    // Accept old files, but only the sync helper may install its managed key.
+    // An older file can still supply other providers without forwarding local credentials.
     return Object.fromEntries(Object.entries(data).flatMap(([name, value]) =>
         secretNames.includes(name) && value.trim() ? [[name, value.trim()]] : []));
 }
@@ -65,7 +66,7 @@ export async function deployCi(options = {}) {
     }));
     const secrets = { ...values(secretNames), ...await fileSecrets(filename) };
     const childEnvironment = { ...environment, WRANGLER_LOG: 'info' };
-    delete childEnvironment.CODEX_SYNC_TOKEN;
+    for (const name of localSecretNames) delete childEnvironment[name];
     const variables = values(variableNames);
     // Clearing a username is intentional; unlike an empty secret, it must
     // override the template/default account rather than silently re-enable it.

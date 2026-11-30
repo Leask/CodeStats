@@ -46,13 +46,16 @@ and reporting periods; their counts are not combined into a cross-provider total
   `CODEX_USERNAME` is a bare public ID that enables the configured integration
   and supplies its fixed-host profile link; it never switches the local account.
   Public ID requests have unavailable usage and cannot read owner CLI/imports.
-- **OpenRouter:** `ai-usage.ts` issues one unfiltered Management-key analytics
+- **OpenRouter:** The local collector in `ai-usage.ts` issues one unfiltered Management-key analytics
   query for daily `tokens_total` and `request_count`. It sums every returned day,
   inserts inactive days for averages/streaks, excludes today's partial UTC day,
   and rejects truncated, warned, invalid, duplicate or out-of-range responses.
   The collector defaults to 367 completed UTC days and accepts shorter explicit
   intervals. Its five outputs are total tokens, average tokens/day,
   average tokens/week, total prompts (API requests), and longest streak.
+  The Worker verifies HMAC-signed observations at `/api/usage/openrouter`,
+  bounds the payload and observation age, and serializes writes to reject
+  duplicate or older observations. The local Management key stays with the collector.
 - **Anthropic API:** `ai-usage.ts` reads organization usage from
   `/v1/organizations/usage_report/messages` using `ANTHROPIC_ADMIN_KEY`.
   The key auto-enables the source; no plugin or separate package is required.

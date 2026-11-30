@@ -41,19 +41,27 @@ describe('CI runtime environment forwarding', () => {
         expect(metadata.cloudflare.bindings).not.toHaveProperty('CODEX_SYNC_TOKEN');
     });
 
-    it.each(['env', 'json'])('ignores legacy sync keys in Build and %s files to preserve the managed Worker key', async format => {
+    it.each(['env', 'json'])('keeps local collection credentials out of Build and %s deployments', async format => {
         const path = await directory();
         const filename = join(await directory(), 'legacy.' + format);
-        const legacy = { CODEX_SYNC_TOKEN: 'stale-file-fixture' };
+        const legacy = {
+            CODEX_SYNC_TOKEN: 'stale-codex-file-fixture',
+            OPENROUTER_SYNC_TOKEN: 'stale-router-file-fixture',
+            OPENROUTER_API_KEY: 'local-router-file-fixture',
+            GITHUB_PRIVATE_SYNC_TOKEN: 'isolated-private-import-file-fixture',
+            GITHUB_PRIVATE_TOKEN: 'isolated-private-local-file-fixture',
+        };
         await writeFile(filename, format === 'json' ? JSON.stringify(legacy)
-            : 'CODEX_SYNC_TOKEN=' + legacy.CODEX_SYNC_TOKEN);
+            : Object.entries(legacy).map(([key, value]) => key + '=' + value).join('\n'));
         const start = child(async (_binary, args, options) => {
             expect(args).not.toContain('--secrets-file');
             expect(args).toContain('--keep-vars');
-            expect(options.env).not.toHaveProperty('CODEX_SYNC_TOKEN');
+            for (const key of Object.keys(legacy)) {
+                expect(options.env).not.toHaveProperty(key);
+            }
         });
         await deployCi({ temporaryDirectory: path, spawn: start,
-            environment: { CODEX_SYNC_TOKEN: 'stale-build-fixture' },
+            environment: { ...legacy },
             arguments: ['--secrets-file', filename] });
         expect(start).toHaveBeenCalledTimes(1);
         expect(await readdir(path)).toEqual([]);
@@ -62,7 +70,7 @@ describe('CI runtime environment forwarding', () => {
     it('uploads only allowlisted service secrets in a temporary private file', async () => {
         const path = await directory();
         const github = 'isolated-github-ci-fixture';
-        const router = 'isolated-router-ci-fixture';
+        const waka = 'isolated-wakatime-ci-fixture';
         let secretFile;
         const start = child(async (binary, args, options) => {
             expect(binary).toBe(process.execPath);
@@ -71,10 +79,10 @@ describe('CI runtime environment forwarding', () => {
             expect((await stat(dirname(secretFile))).mode & 0o777).toBe(0o700);
             expect((await stat(secretFile)).mode & 0o777).toBe(0o600);
             expect(JSON.parse(await readFile(secretFile, 'utf8'))).toEqual({
-                GITHUB_TOKEN: github, OPENROUTER_API_KEY: router,
+                GITHUB_TOKEN: github, WAKATIME_TOKEN: waka,
             });
             expect(args.join(' ')).not.toContain(github);
-            expect(args.join(' ')).not.toContain(router);
+            expect(args.join(' ')).not.toContain(waka);
             expect(args.join(' ')).not.toContain('CLOUDFLARE_API_TOKEN');
             expect(args).toContain('CODEX_USERNAME:owner');
             expect(args).toContain('WAKATIME_USERNAME:owner-time');
@@ -83,8 +91,7 @@ describe('CI runtime environment forwarding', () => {
             expect(options.env.WRANGLER_LOG).toBe('info');
         });
         await deployCi({ temporaryDirectory: path, spawn: start, environment: {
-            GITHUB_TOKEN: github, OPENROUTER_API_KEY: router,
-            WAKATIME_TOKEN: '', CODEX_SYNC_TOKEN: ' ',
+            GITHUB_TOKEN: github, WAKATIME_TOKEN: waka, CODEX_SYNC_TOKEN: ' ',
             CODEX_USERNAME: 'owner', WAKATIME_USERNAME: 'owner-time',
             CLOUDFLARE_API_TOKEN: 'isolated-build-auth-fixture',
             UNRELATED_SECRET: 'isolated-unrelated-fixture',
@@ -118,13 +125,13 @@ describe('CI runtime environment forwarding', () => {
             expect(JSON.parse(await readFile(temporary, 'utf8'))).toEqual({
                 GITHUB_TOKEN: secrets.GITHUB_TOKEN,
                 ANTHROPIC_ADMIN_KEY: secrets.ANTHROPIC_ADMIN_KEY,
-                OPENROUTER_API_KEY: 'build-router-fixture',
             });
             expect(args).toContain('--dry-run');
             expect(args).not.toContain('--name');
             expect(args.join(' ')).not.toContain('explicit-file-fixture');
             expect(options.env.GITHUB_TOKEN).toBe('build-github-fixture');
             expect(options.env.ANTHROPIC_ADMIN_KEY).toBeUndefined();
+            expect(options.env.OPENROUTER_API_KEY).toBeUndefined();
             expect(options.env.WRANGLER_CI_OVERRIDE_NAME).toBe('customer-worker');
             expect(options.env.CLOUDFLARE_ACCOUNT_ID).toBe('isolated-account-fixture');
         });

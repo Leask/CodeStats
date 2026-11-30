@@ -8,6 +8,8 @@
 # GitHub username-only public REST needs no token. For full owner/private data:
 # GitHub classic PAT/OAuth scopes: repo, read:user, read:org.
 GITHUB_TOKEN=
+# For optional local metadata imports, provision GITHUB_PRIVATE_SYNC_TOKEN as
+# a Worker secret through its settings. Keep the Metadata PAT in the local collector.
 
 # WakaTime public-first needs no secret. Same-range OAuth fallback/token-only:
 # Scopes: email plus read_stats.languages (or read_stats).
@@ -16,9 +18,8 @@ WAKATIME_TOKEN=
 # Codex needs no secret input. After deployment, run npm run sync:codex locally;
 # the helper creates, saves and installs its own private sync key automatically.
 
-# OpenRouter Management key; an ordinary model-inference key is insufficient.
-OPENROUTER_API_KEY=
-# Reporting start OPENROUTER_USAGE_SINCE belongs in vars, not this upload file.
+# OpenRouter is collected locally. Install its separate Worker sync secret
+# as OPENROUTER_SYNC_TOKEN through the Worker deployment secret interface.
 
 # Anthropic organization API usage, not Claude Pro/Max.
 ANTHROPIC_ADMIN_KEY=

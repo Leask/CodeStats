@@ -4,6 +4,13 @@ import type {
 } from './types';
 import { UpstreamError } from './errors';
 import { normalizeCodexUsage } from './codex-usage';
+import { normalizeOpenRouterUsage } from './openrouter-usage';
+
+const IMPORT_KEYS = {
+    codex: 'usage:codex:v1',
+    openrouter: 'usage:openrouter:import:v1',
+} as const;
+type ImportedService = keyof typeof IMPORT_KEYS;
 
 export interface Storage {
     get<T>(key: string): Promise<T | undefined>;
@@ -27,6 +34,7 @@ interface Policy {
     githubActivityCollectionVersion?: number;
     retryConfigurationErrors?: string[];
     importedCodexUsage?: boolean;
+    importedOpenRouterUsage?: boolean;
     aiUsageKeys?: Partial<Record<AIService, string>>;
 }
 
@@ -49,7 +57,7 @@ function empty<T>(): SourceSnapshot<T> {
 export class SnapshotCache {
     private readonly inFlight = new Map<string, Promise<unknown>>();
     private readonly now: () => number;
-    private codexWrite: Promise<void> = Promise.resolve();
+    private readonly importWrites = new Map<ImportedService, Promise<void>>();
 
     get busy(): boolean { return this.inFlight.size !== 0; }
 
@@ -98,7 +106,7 @@ export class SnapshotCache {
                 // This reservation also survives eviction/restart during fetch.
                 await this.storage.put(key, pending);
                 const data = await loader();
-                const observedAt = key === 'usage:codex:v1'
+                const observedAt = key === IMPORT_KEYS.codex
                     ? (data as AIUsageData).until : null;
                 const result: SourceSnapshot<T> = {
                     data, lastSuccessAt: observedAt ?? new Date(this.now()).toISOString(),
@@ -184,23 +192,49 @@ export class SnapshotCache {
         return operation;
     }
 
-    /** Worker ingestion stores only validated aggregates, never CLI credentials. */
-    async saveCodexUsage(payload: unknown): Promise<void> {
-        const operation = this.codexWrite.then(async () => {
-            const { data, observedAt } = normalizeCodexUsage(payload, this.now());
-            const key = 'usage:codex:v1';
+    private async saveImport(service: ImportedService, payload: unknown): Promise<void> {
+        const previousWrite = this.importWrites.get(service) ?? Promise.resolve();
+        const operation = previousWrite.then(async () => {
+            const { data, observedAt } = (service === 'codex'
+                ? normalizeCodexUsage : normalizeOpenRouterUsage)(payload, this.now());
+            const key = IMPORT_KEYS[service];
             const previous = await this.storage.get<SourceSnapshot<AIUsageData>>(key);
             if (previous?.lastSuccessAt
                 && Date.parse(previous.lastSuccessAt) >= Date.parse(observedAt)) {
-                throw new UpstreamError('Codex observation is not newer than the saved snapshot.');
+                throw new UpstreamError(`${data.label} observation is not newer than the saved snapshot.`);
             }
             await this.storage.put(key, {
                 data, lastSuccessAt: observedAt, lastAttemptAt: observedAt,
                 lastError: null, retryAt: null, status: 'fresh',
             } satisfies SourceSnapshot<AIUsageData>);
         });
-        this.codexWrite = operation.catch(() => undefined);
+        this.importWrites.set(service, operation.catch(() => undefined));
         await operation;
+    }
+
+    saveCodexUsage(payload: unknown): Promise<void> {
+        return this.saveImport('codex', payload);
+    }
+
+    saveOpenRouterUsage(payload: unknown): Promise<void> {
+        return this.saveImport('openrouter', payload);
+    }
+
+    private async readImport(
+        service: ImportedService, label: string, missing: string,
+        collectionVersion: 2 | 3, previousKey?: string,
+    ): Promise<SourceSnapshot<AIUsageData>> {
+        try {
+            const stored = await this.storage.get<SourceSnapshot<AIUsageData>>(
+                IMPORT_KEYS[service],
+            ) ?? (previousKey === undefined ? undefined
+                : await this.storage.get<SourceSnapshot<AIUsageData>>(previousKey));
+            return this.classify(stored ?? {
+                ...empty<AIUsageData>(), lastError: missing,
+            }, data => data.collectionVersion === collectionVersion);
+        } catch {
+            return { ...empty<AIUsageData>(), lastError: `${label} usage storage is unavailable.` };
+        }
     }
 
     private async usage(waitUntil: WaitUntil, options: ReadOptions) {
@@ -218,18 +252,14 @@ export class SnapshotCache {
             = Object.fromEntries(entries);
         if (this.policy.importedCodexUsage && !result.codex
             && (!selected || selected.has('codex'))) {
-            try {
-                const stored = await this.storage.get<SourceSnapshot<AIUsageData>>(
-                    'usage:codex:v1',
-                );
-                result.codex = this.classify(stored ?? {
-                    ...empty<AIUsageData>(),
-                    lastError: 'Sync Codex aggregates from a locally signed-in Codex CLI.',
-                }, data => data.collectionVersion === 2);
-            } catch {
-                result.codex = { ...empty<AIUsageData>(),
-                    lastError: 'Codex usage storage is unavailable.' };
-            }
+            result.codex = await this.readImport('codex', 'Codex',
+                'Sync Codex aggregates from a locally signed-in Codex CLI.', 2);
+        }
+        if (this.policy.importedOpenRouterUsage && !result.openrouter
+            && (!selected || selected.has('openrouter'))) {
+            result.openrouter = await this.readImport('openrouter', 'OpenRouter',
+                'Sync OpenRouter aggregates from your local collector.', 3,
+                this.policy.aiUsageKeys?.openrouter);
         }
         return result;
     }

@@ -79,8 +79,8 @@ describe('anonymous GitHub profile', () => {
         });
     });
 
-    it('follows complete metadata pages without fetching individual repositories', async () => {
-        const next = 'https://api.github.com/users/Leask/repos?type=owner'
+    it.each(['users/Leask', 'user/10'])('reads %s repo links', async owner => {
+        const next = `https://api.github.com/${owner}/repos?type=owner`
             + '&sort=full_name&direction=asc&per_page=100&page=2';
         const { fetcher, requests } = sequence([
             Response.json({ ...profile, public_repos: 101 }),
@@ -93,6 +93,7 @@ describe('anonymous GitHub profile', () => {
         expect(result).toMatchObject({ publicRepositories: 101, stars: 303, forks: 202 });
         expect(requests.filter(request => request.url.pathname.endsWith('/repos')))
             .toHaveLength(2);
+        expect(requests[2].url.pathname).toBe('/users/Leask/repos');
         expect(requests[2].url.searchParams.get('page')).toBe('2');
     });
 
@@ -156,6 +157,8 @@ describe('anonymous GitHub profile', () => {
     it.each([
         'https://untrusted.invalid/users/Leask/repos?type=owner&sort=full_name&direction=asc&per_page=100&page=2',
         'https://api.github.com/users/other/repos?type=owner&sort=full_name&direction=asc&per_page=100&page=2',
+        'https://api.github.com/user/20/repos?type=owner&sort=full_name&direction=asc&per_page=100&page=2',
+        'https://api.github.com/user/10/repos?type=member&sort=full_name&direction=asc&per_page=100&page=2',
         'https://api.github.com/users/Leask/repos?type=owner&sort=full_name&direction=asc&per_page=100&page=1',
     ])('rejects untrusted, changed or repeated pagination endpoints', async next => {
         const { fetcher } = sequence([
