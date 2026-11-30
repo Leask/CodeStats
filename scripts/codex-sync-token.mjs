@@ -54,7 +54,7 @@ async function readRecord(filename, origin) {
         let record;
         try { record = JSON.parse(await handle.readFile('utf8')); }
         catch { throw new SyncTokenError('The saved sync key is invalid; it was not replaced.'); }
-        if (record?.origin !== origin) {
+        if (origin !== undefined && record?.origin !== origin) {
             throw new SyncTokenError('The saved sync key belongs to another origin; '
                 + 'use its original destination or provide CODEX_SYNC_TOKEN.');
         }
@@ -66,6 +66,23 @@ async function readRecord(filename, origin) {
     } finally {
         await handle.close();
     }
+}
+
+async function assertPrivateDirectory(directory) {
+    const parent = await lstat(directory);
+    if (!parent.isDirectory() || !owned(parent) || (parent.mode & 0o077)) {
+        throw new SyncTokenError('The sync key directory must be owned and private (0700).');
+    }
+}
+
+export async function readLocalSyncSettings(directory) {
+    await assertPrivateDirectory(directory);
+    const record = await readRecord(join(directory, 'codex-sync.json'));
+    const url = new URL(record.origin);
+    if (record.origin !== url.origin || url.protocol !== 'https:' || !record.installed) {
+        throw new SyncTokenError('Scheduled sync needs an installed key and HTTPS Worker origin.');
+    }
+    return record;
 }
 
 /** First sync bootstraps its key; later syncs reuse it without a redeploy. */
@@ -84,11 +101,7 @@ export async function syncToken(origin, options = {}) {
     }
     const directory = resolve(options.directory ?? environment.CODESTATS_DATA_DIR ?? '.data');
     await mkdir(directory, { recursive: true, mode: 0o700 });
-    const parent = await lstat(directory);
-    if (!parent.isDirectory() || parent.isSymbolicLink()
-        || !owned(parent) || (parent.mode & 0o077)) {
-        throw new SyncTokenError('The sync key directory must be owned and private (0700).');
-    }
+    await assertPrivateDirectory(directory);
     const filename = join(directory, 'codex-sync.json');
     let record;
     let verified;
@@ -96,6 +109,9 @@ export async function syncToken(origin, options = {}) {
         record = await readRecord(filename, origin);
     } catch (error) {
         if (error.code !== 'ENOENT') throw error;
+        if (options.bootstrap === false) {
+            throw new SyncTokenError('The scheduled sync needs an existing installed key.');
+        }
         verified = await (options.verify ?? verifyWorkerOrigin)(origin);
         record = { origin, token: randomBytes(32).toString('hex'), installed: false };
         let handle;
@@ -111,6 +127,9 @@ export async function syncToken(origin, options = {}) {
         }
     }
     if (!record.installed) {
+        if (options.bootstrap === false) {
+            throw new SyncTokenError('The saved sync key is not installed; scheduled sync stopped.');
+        }
         verified ??= await (options.verify ?? verifyWorkerOrigin)(origin);
         await (options.install ?? installWorkerSecret)(record.token, verified);
         const temporary = filename + '.' + randomUUID();

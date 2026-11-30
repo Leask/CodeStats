@@ -1,33 +1,16 @@
 import { createHmac } from 'node:crypto';
-import { constants } from 'node:fs';
-import { open } from 'node:fs/promises';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { execFile } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual, promisify } from 'node:util';
+import { fetchGitHub } from '../src/github.ts';
+import { fetchGitHubActivity } from '../src/github-activity.ts';
 import { fetchPrivateGitHubMetadata } from '../src/github-private-local.ts';
 import {
     GITHUB_PRIVATE_IMPORT_PATH, GITHUB_PRIVATE_MAX_BODY, GITHUB_PRIVATE_SIGNATURE_PREFIX,
+    normalizeGitHubSnapshot,
 } from '../src/github-private-import.ts';
 
-export async function readGitHubPrivateSyncConfig(path = join(homedir(), 'Library',
-    'Application Support', 'CodeStats', 'github-private-sync.json')) {
-    const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
-    try {
-        const info = await file.stat();
-        if (!info.isFile() || info.uid !== process.getuid()
-            || (info.mode & 0o077) || info.size > 4096) {
-            throw new Error('The GitHub private sync config must be an owned private file.');
-        }
-        try {
-            return JSON.parse(await file.readFile('utf8'));
-        } catch {
-            throw new Error('GitHub private sync config has invalid JSON.');
-        }
-    } finally {
-        await file.close();
-    }
-}
+const exec = promisify(execFile);
 
 function verifyConfig(config) {
     let origin;
@@ -35,11 +18,54 @@ function verifyConfig(config) {
     catch { throw new Error('Use the configured HTTPS Worker origin.'); }
     if (origin.protocol !== 'https:' || origin.href !== origin.origin + '/'
         || !/^[0-9a-f]{64}$/i.test(config.syncToken)
-        || typeof config.token !== 'string' || !config.token.startsWith('github_pat_')
+        || !/^[a-z\d](?:[a-z\d-]{0,37}[a-z\d])?$/i.test(config.username)
+        || (config.credential === undefined
+            && (typeof config.token !== 'string' || !config.token.startsWith('github_pat_')))
+        || (config.credential !== undefined && config.credential !== 'gh')
         || (config.includeForks !== undefined && typeof config.includeForks !== 'boolean')) {
         throw new Error('Invalid origin, filter or local GitHub private sync credentials.');
     }
     return origin;
+}
+
+async function cliToken(username) {
+    const env = { ...process.env, GH_PROMPT_DISABLED: '1' };
+    for (const key of ['GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN',
+        'GITHUB_ENTERPRISE_TOKEN']) {
+        delete env[key];
+    }
+    try {
+        const { stdout } = await exec('gh', ['auth', 'token', '--hostname',
+            'github.com', '--user', username, '--no-refresh'], {
+            env, timeout: 10_000, maxBuffer: 4096,
+        });
+        const value = stdout.trim();
+        if (/^gho_[a-z\d]+$/i.test(value)) return value;
+    } catch { /* GitHub CLI diagnostics can contain sensitive details. */ }
+    throw new Error('The configured GitHub CLI account needs a local OAuth session.');
+}
+
+/** Read-only repository and personal activity collectors, with one observation time. */
+export async function collectGitHubSnapshot(config, options = {}) {
+    const fetcher = options.fetch ?? fetch;
+    const clock = options.clock ?? Date.now;
+    const token = await (options.readCredential ?? cliToken)(config.username);
+    const settings = {
+        GITHUB_USERNAME: config.username,
+        GITHUB_TOKEN: token,
+        GITHUB_VISIBILITY: 'all',
+        GITHUB_REPOSITORY_AFFILIATIONS: config.affiliations?.join(','),
+        GITHUB_INCLUDE_FORKS: String(config.includeForks ?? true),
+        GITHUB_INCLUDE_OWN_CONTRIBUTIONS: String(config.includeOwnContributions ?? true),
+    };
+    const [github, activity] = await Promise.all([
+        fetchGitHub(settings, fetcher),
+        fetchGitHubActivity(settings, fetcher, clock),
+    ]);
+    const observedAt = clock();
+    return normalizeGitHubSnapshot({
+        observedAt: new Date(observedAt).toISOString(), github, activity,
+    }, config.username, observedAt);
 }
 
 async function published(origin, reading, fetcher) {
@@ -51,7 +77,15 @@ async function published(origin, reading, fetcher) {
         if (!response.ok || !response.headers.get('content-type')?.includes('application/json')) {
             return false;
         }
-        const github = (await response.json())?.github?.data;
+        const value = await response.json();
+        const github = value?.github?.data;
+        if (reading.github) {
+            const { repositoryLanguageCounts: _internal, ...expected } = reading.github;
+            return value?.github?.lastSuccessAt === reading.observedAt
+                && value?.githubActivity?.lastSuccessAt === reading.observedAt
+                && isDeepStrictEqual(github, expected)
+                && isDeepStrictEqual(value?.githubActivity?.data, reading.activity);
+        }
         return github?.visibility === 'all'
             && github.privateMetadataObservedAt === reading.observedAt
             && github.privateRepositories === reading.privateRepositories
@@ -61,13 +95,15 @@ async function published(origin, reading, fetcher) {
     }
 }
 
-/** The GitHub PAT stays in GET Authorization headers against api.github.com. */
+/** The GitHub credential stays on GitHub API requests from this machine. */
 export async function runGitHubPrivateSync(config, options = {}) {
     const origin = verifyConfig(config);
     const fetcher = options.fetch ?? fetch;
     const clock = options.clock ?? Date.now;
-    const data = await fetchPrivateGitHubMetadata(config, fetcher);
-    const reading = { observedAt: new Date(clock()).toISOString(), ...data };
+    const legacy = config.credential === undefined
+        ? await fetchPrivateGitHubMetadata(config, fetcher) : undefined;
+    const reading = config.credential === 'gh' ? await collectGitHubSnapshot(config, options)
+        : { observedAt: new Date(clock()).toISOString(), ...legacy };
     const body = JSON.stringify(reading);
     if (Buffer.byteLength(body) > GITHUB_PRIVATE_MAX_BODY) {
         throw new Error('GitHub private aggregate exceeds the supported payload size.');
@@ -93,15 +129,4 @@ export async function runGitHubPrivateSync(config, options = {}) {
         }
     }
     throw new Error('GitHub private aggregate publication could not be verified.');
-}
-
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-    try {
-        const receipt = await runGitHubPrivateSync(await readGitHubPrivateSyncConfig());
-        console.log(JSON.stringify({ event: 'github-private-sync', ...receipt,
-            completedAt: new Date().toISOString() }));
-    } catch (error) {
-        console.error(error.message);
-        process.exitCode = 1;
-    }
 }

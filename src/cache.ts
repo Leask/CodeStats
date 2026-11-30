@@ -32,6 +32,7 @@ interface Policy {
     githubActivityKey?: string;
     githubCollectionVersion?: number;
     githubActivityCollectionVersion?: number;
+    githubCachedOnly?: boolean;
     retryConfigurationErrors?: string[];
     importedCodexUsage?: boolean;
     importedOpenRouterUsage?: boolean;
@@ -159,6 +160,7 @@ export class SnapshotCache {
         waitUntil: WaitUntil,
         isCurrent: (data: T) => boolean = () => true,
         force = false,
+        cachedOnly = false,
     ): Promise<SourceSnapshot<T>> {
         let stored: SourceSnapshot<T>;
         try {
@@ -171,6 +173,9 @@ export class SnapshotCache {
             };
         }
         const current = this.classify(stored, isCurrent);
+        if (cachedOnly) return current.data === null
+            ? { ...current, lastError: 'Sync GitHub from the configured local collector.' }
+            : { ...current, status: 'stale' };
         const running = this.inFlight.get(key);
         if (running && current.data === null) {
             return running as Promise<SourceSnapshot<T>>;
@@ -275,7 +280,7 @@ export class SnapshotCache {
                 this.loaders.github, waitUntil,
                 data => this.policy.githubCollectionVersion === undefined
                     || data.collectionVersion === this.policy.githubCollectionVersion,
-                options.force) : disabled<GitHubData>(),
+                options.force, this.policy.githubCachedOnly) : disabled<GitHubData>(),
             includes('wakatime') && this.loaders.wakatime
                 ? this.source('wakatime:' + range,
                     () => this.loaders.wakatime!(range), waitUntil,
@@ -285,7 +290,7 @@ export class SnapshotCache {
                     this.loaders.githubActivity, waitUntil,
                     data => this.policy.githubActivityCollectionVersion === undefined
                         || data.collectionVersion === this.policy.githubActivityCollectionVersion,
-                    options.force,
+                    options.force, this.policy.githubCachedOnly,
                 ) : undefined,
             this.usage(waitUntil, options),
         ]);

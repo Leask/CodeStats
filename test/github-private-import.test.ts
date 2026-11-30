@@ -3,9 +3,10 @@ import { describe, expect, it } from 'vitest';
 import { createHandler } from '../src/app';
 import {
     GITHUB_PRIVATE_IMPORT_PATH, GITHUB_PRIVATE_SIGNATURE_PREFIX, GitHubPrivateStore,
-    normalizeGitHubPrivateMetadata,
+    normalizeGitHubPrivateMetadata, normalizeGitHubSnapshot,
 } from '../src/github-private-import';
 import type { Storage } from '../src/cache';
+import { createProfileCache } from '../src/snapshot';
 import type { Settings, SourceSnapshot, StatsSnapshot } from '../src/types';
 
 const now = Date.UTC(2026, 10, 30, 1);
@@ -58,6 +59,29 @@ const base = (): StatsSnapshot => ({
             commits: 4, contributionsByYear: [] },
     },
     wakatime: empty(),
+});
+
+const complete = () => ({
+    observedAt: new Date(now).toISOString(),
+    github: {
+        ...base().github.data!,
+        collectionVersion: 7, repositoryAffiliations: ['OWNER', 'COLLABORATOR',
+            'ORGANIZATION_MEMBER'], bio: null, profileStatus: null, avatarDataUri: null,
+        visibility: 'all', repositories: 3, publicRepositories: 1, privateRepositories: 2,
+        analyzedRepositories: 3, analyzedForks: 1, mergedPullRequests: 6,
+        repositoryLanguageCounts: [{ languages: ['Python'], repositories: 3 }],
+    },
+    activity: {
+        collectionVersion: 3, includesOwnRepositories: true,
+        username: 'Leask', visibility: 'all', scope: 'All visible contributions.',
+        commits: 20, pullRequestsCommented: 3, pullRequestsReviewed: 7, issuesCommented: 8,
+        discussionsStarted: 1, discussionsAnswered: 2, reviewContributions: 10,
+        contributedRepositories: 4, allTimeContributedRepositories: 7, allTimeContributions: 42,
+        contributionsByYear: [{ year: 2026, contributions: 42 }],
+        recentFrom: '2025-11-30T01:00:00Z', recentTo: '2026-11-30T01:00:00Z',
+        allTimeFrom: '2020-01-01T00:00:00Z', allTimeTo: '2026-11-30T01:00:00Z',
+        organizationCount: 3,
+    },
 });
 
 function prepare() {
@@ -154,5 +178,53 @@ describe('private GitHub metadata import', () => {
         });
         value.github.data.includeForks = false;
         expect(await store.merge(value)).toBe(value);
+    });
+
+    it('publishes repository and activity datasets together and keeps them after failed imports', async () => {
+        const { handler } = prepare();
+        const full = complete();
+        expect((await handler.fetch(signed(full), env)).status).toBe(200);
+        expect((await handler.fetch(signed(reading()), env)).status).toBe(400);
+        expect((await handler.fetch(signed({
+            ...full, activity: { ...full.activity, commits: undefined },
+        }), env)).status).toBe(400);
+        const read = await (await handler.fetch(new Request(
+            'https://codestats.example/api/stats?sources=github',
+        ), env)).json() as StatsSnapshot;
+        expect(read.github.lastSuccessAt).toBe(full.observedAt);
+        expect(read.githubActivity?.lastSuccessAt).toBe(full.observedAt);
+        expect(read.github.data).toMatchObject({ repositories: 3, visibility: 'all' });
+        expect(read.githubActivity?.data).toMatchObject({ commits: 20, visibility: 'all' });
+        const isolated = await (await handler.fetch(new Request(
+            'https://codestats.example/api/stats?github=Leask',
+        ), env)).json() as StatsSnapshot;
+        expect(isolated.githubActivity?.data?.visibility).toBe('public');
+        expect(isolated.github.data).not.toHaveProperty('privateRepositories');
+    });
+
+    it.each([
+        { username: 'OtherOwner' }, { allTimeContributions: 41 },
+        { repositoryNames: ['private-repo'] }, { visibility: 'public' },
+    ])('rejects partial or repository-identifying activity', activity => {
+        const payload = complete();
+        expect(() => normalizeGitHubSnapshot({
+            ...payload, activity: { ...payload.activity, ...activity },
+        }, 'Leask', now)).toThrow();
+    });
+
+    it('disables live GitHub requests for local sync mode even on a forced refresh', async () => {
+        let upstreamCalls = 0;
+        const cache = createProfileCache({
+            get: async () => undefined,
+            put: async () => undefined,
+        }, { ...env, GITHUB_TOKEN: 'unused-worker-fixture' }, async () => {
+            upstreamCalls++;
+            return new Response(null, { status: 500 });
+        });
+        const result = await cache.read('all_time', () => {}, {
+            sources: ['github'], force: true,
+        });
+        expect(upstreamCalls).toBe(0);
+        expect(result.github).toMatchObject({ status: 'unavailable', data: null });
     });
 });

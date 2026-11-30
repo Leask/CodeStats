@@ -85,17 +85,16 @@ not in the builder, image URLs or README.
 
 | Source | Required configuration | Setup |
 | --- | --- | --- |
-| GitHub | Username alone for public aggregates; add the account's `GITHUB_TOKEN` for full coverage | [Permissions](docs/DEPLOYMENT.md#credentials) |
+| GitHub | Username for public aggregates; local GitHub CLI sync for full coverage | [Permissions](docs/DEPLOYMENT.md#github) |
 | WakaTime | Published username/range; optional owner OAuth token for fallback or token-only setup | [Permissions](docs/DEPLOYMENT.md#credentials) |
 | Codex | Local Codex CLI login; run the aggregate sync for a Worker. The sync key is managed automatically | [Codex setup](docs/AI-USAGE.md#codex) |
-| OpenRouter | `OPENROUTER_API_KEY` containing a **Management key** | [OpenRouter setup](docs/AI-USAGE.md#openrouter) |
+| OpenRouter | Local **Management key** and signed aggregate sync for Workers | [OpenRouter setup](docs/AI-USAGE.md#openrouter) |
 | Anthropic API | `ANTHROPIC_ADMIN_KEY` containing an **organization Admin key** | [Anthropic setup](docs/AI-USAGE.md#anthropic-api) |
 
-For full GitHub visibility, use a classic personal access token for the displayed
-account with `repo`, `read:user` and `read:org`, or an OAuth token declaring those
-scopes. CodeStats performs read operations, but classic `repo` permission itself
-is broader than read-only. The current full-mode collector checks the declared
-scopes, so a fine-grained PAT is not a drop-in replacement. Organization SSO and
+For full GitHub visibility on Workers, publish a signed local aggregate from
+the account’s GitHub CLI OAuth session. The collector reads GitHub using
+`repo`, `read:user` and `read:org`. The `repo` scope includes write access.
+The Worker needs only its independent sync secret. Organization SSO and
 access policies still apply.
 
 A published WakaTime range needs no token. For the best unattended setup, provide
@@ -181,12 +180,21 @@ This transfers only the numeric/null summary and observation time, not your
 Codex credentials or conversations. It is a manual command and creates no timer.
 See [the full Codex bridge setup](docs/AI-USAGE.md#cloudflare-worker).
 
+For hourly local sync on macOS, run `npm run install:local-sync`. The
+LaunchAgent reads one private settings file, uploads Codex usage and any
+configured GitHub repository and activity statistics, and verifies both
+publications. See [local scheduling](docs/CODEX-LOCAL-SYNC.md).
+
 For Workers Builds, use **Deploy command** `npm run deploy` (`deploy:ci` remains
 a compatibility alias). It forwards only
 CodeStats's supported build settings and provider secrets into runtime bindings,
 without exposing secrets in command arguments. Alternatively, manage Secrets
 directly under the deployed Worker's **Settings → Variables and Secrets**.
 See [dashboard setup](docs/DEPLOYMENT.md#workers-builds-dashboard).
+
+For OpenRouter, [configure the local sync](docs/AI-USAGE.md#openrouter). The
+Worker receives only signed aggregate metrics and keeps the import key as a
+runtime secret.
 
 ## 4. Review and embed
 

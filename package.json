@@ -18,10 +18,10 @@
         "start": "npm run build:node && node --env-file-if-exists=.dev.vars --env-file-if-exists=.env dist/node.mjs",
         "dev:worker": "wrangler dev --ip 127.0.0.1 --port 8791",
         "build:node": "node scripts/build-node.mjs",
-        "build:github-private-worker": "node scripts/build-github-private-worker.mjs",
+        "build:local-sync": "node scripts/build-local-sync.mjs",
         "build:openrouter-worker": "node scripts/build-openrouter-worker.mjs",
         "install:openrouter:launchagent": "npm run build:openrouter-worker && node scripts/install-aggregate-launchagent.mjs openrouter",
-        "install:github-private:launchagent": "npm run build:github-private-worker && node scripts/install-aggregate-launchagent.mjs github-private",
+        "install:local-sync": "npm run build:local-sync && node scripts/install-local-sync-launchagent.mjs",
         "sync:codex": "npm run build:node && node --env-file-if-exists=.dev.vars --env-file-if-exists=.env scripts/sync-codex.mjs"
     },
     "devDependencies": {
@@ -54,13 +54,10 @@
     "cloudflare": {
         "bindings": {
             "GITHUB_USERNAME": {
-                "description": "Replace the template username with your own GitHub username. For private statistics, GITHUB_TOKEN must belong to this account."
+                "description": "Replace the template username with your GitHub username. Publish private statistics from the signed local collector."
             },
             "WAKATIME_USERNAME": {
                 "description": "Replace the template username with your WakaTime username. Public statistics need no token; leave empty if unused."
-            },
-            "GITHUB_TOKEN": {
-                "description": "Optional. Your GitHub PAT/OAuth token with repo, read:user and read:org for full owner/private statistics. Leave empty for public-only data."
             },
             "WAKATIME_TOKEN": {
                 "description": "Optional WakaTime OAuth read token for owner-verified fallback. Leave empty for public statistics; heartbeat ingestion API keys do not grant statistics access."

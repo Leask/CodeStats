@@ -5,11 +5,11 @@ import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const schedules = new Map([['openrouter', 7], ['github-private', 17]]);
-const provider = process.argv[2];
-if (process.platform !== 'darwin' || !schedules.has(provider)
+const provider = 'openrouter';
+const minute = 7;
+if (process.platform !== 'darwin' || process.argv[2] !== provider
     || process.argv.length !== 3 || process.getuid() === 0) {
-    throw new Error('Install for openrouter or github-private as a macOS user.');
+    throw new Error('Install for openrouter as a macOS user.');
 }
 process.umask(0o077);
 
@@ -66,7 +66,7 @@ const config = {
         process.execPath, worker],
     WorkingDirectory: project,
     EnvironmentVariables: { HOME: home },
-    StartCalendarInterval: { Minute: schedules.get(provider) },
+    StartCalendarInterval: { Minute: minute },
     RunAtLoad: true,
     KeepAlive: false,
     ProcessType: 'Background',
@@ -98,4 +98,4 @@ if ((existing.status === 0 && launchctl('bootout', target).status !== 0)
     || launchctl('bootstrap', domain, filename).status !== 0) {
     throw new Error('Could not activate the CodeStats LaunchAgent.');
 }
-console.log(JSON.stringify({ service, minute: schedules.get(provider), filename }));
+console.log(JSON.stringify({ service, minute, filename }));

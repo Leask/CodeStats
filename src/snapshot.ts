@@ -96,6 +96,7 @@ export function createProfileCache(
                 + (env.GITHUB_INCLUDE_OWN_CONTRIBUTIONS ?? 'true')
             : 'github:activity:public-rest:v1',
         githubActivityCollectionVersion: 3,
+        githubCachedOnly: Boolean(env.GITHUB_PRIVATE_SYNC_TOKEN?.trim()),
         importedCodexUsage: codexUsageEnabled(env)
             && !usageLoaders.codex,
         importedOpenRouterUsage: Boolean(env.OPENROUTER_SYNC_TOKEN?.trim())

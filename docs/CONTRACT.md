@@ -16,6 +16,10 @@ and reporting periods; their counts are not combined into a cross-provider total
   discussion, review and calendar summaries. Annual contributed-repository
   summaries are deduplicated; saturated date ranges may be split, individual
   commits are never traversed. These two datasets are one external service.
+  In local sync mode, the scheduler publishes both datasets in one signed
+  observation. The configured Worker reads stored GitHub data and accepts
+  strictly newer complete imports. It retains prior cached data during
+  migration and does not poll GitHub for the configured profile.
   `github-public.ts` implements separate anonymous REST collection: public
   profile, bounded complete owned-public metadata and authored Search counts.
   It sends no Authorization header, requests no language/commit histories and

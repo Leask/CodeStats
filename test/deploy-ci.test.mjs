@@ -79,9 +79,10 @@ describe('CI runtime environment forwarding', () => {
             expect((await stat(dirname(secretFile))).mode & 0o777).toBe(0o700);
             expect((await stat(secretFile)).mode & 0o777).toBe(0o600);
             expect(JSON.parse(await readFile(secretFile, 'utf8'))).toEqual({
-                GITHUB_TOKEN: github, WAKATIME_TOKEN: waka,
+                WAKATIME_TOKEN: waka,
             });
             expect(args.join(' ')).not.toContain(github);
+            expect(options.env.GITHUB_TOKEN).toBeUndefined();
             expect(args.join(' ')).not.toContain(waka);
             expect(args.join(' ')).not.toContain('CLOUDFLARE_API_TOKEN');
             expect(args).toContain('CODEX_USERNAME:owner');
@@ -123,13 +124,12 @@ describe('CI runtime environment forwarding', () => {
         const start = child(async (_binary, args, options) => {
             const temporary = args[args.indexOf('--secrets-file') + 1];
             expect(JSON.parse(await readFile(temporary, 'utf8'))).toEqual({
-                GITHUB_TOKEN: secrets.GITHUB_TOKEN,
                 ANTHROPIC_ADMIN_KEY: secrets.ANTHROPIC_ADMIN_KEY,
             });
             expect(args).toContain('--dry-run');
             expect(args).not.toContain('--name');
             expect(args.join(' ')).not.toContain('explicit-file-fixture');
-            expect(options.env.GITHUB_TOKEN).toBe('build-github-fixture');
+            expect(options.env.GITHUB_TOKEN).toBeUndefined();
             expect(options.env.ANTHROPIC_ADMIN_KEY).toBeUndefined();
             expect(options.env.OPENROUTER_API_KEY).toBeUndefined();
             expect(options.env.WRANGLER_CI_OVERRIDE_NAME).toBe('customer-worker');
@@ -200,7 +200,7 @@ describe('CI runtime environment forwarding', () => {
             throw new Error('isolated-sensitive-diagnostic');
         });
         await expect(deployCi({ temporaryDirectory: path, spawn: start,
-            environment: { GITHUB_TOKEN: 'isolated-ci-secret' } })).rejects.toThrow();
+            environment: { WAKATIME_TOKEN: 'isolated-ci-secret' } })).rejects.toThrow();
         expect(await readdir(path)).toEqual([]);
     });
 

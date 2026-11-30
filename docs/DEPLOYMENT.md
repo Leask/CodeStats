@@ -46,51 +46,33 @@ publishing partial totals. Anonymous calls share the outgoing IP's
 and [10 Search requests/minute limit](https://docs.github.com/en/rest/search/search#rate-limit).
 The cache is important when one instance serves many public names.
 
-For public repository and language statistics with a read-only token, choose
-**Public repositories** when creating a [fine-grained PAT](https://github.com/settings/personal-access-tokens/new)
-and leave additional permissions unselected. Set `GITHUB_VISIBILITY=public`
-and store the token in `GITHUB_TOKEN`. Repository and language statistics use
-GraphQL, while indexed public commit totals use the anonymous REST collector.
+For the configured full card, reuse the owner’s locally signed-in GitHub CLI
+OAuth session. The historical collectors require `repo`, `read:user` and
+`read:org` (broader inherited scopes also work). Private and internal
+contributions require `read:user`. Scope and SSO access determine which
+organizations and repositories GitHub includes. The collector makes read-only
+queries. The OAuth session itself has write access from `repo`, so use it only
+on a trusted local machine.
+[GitHub OAuth scopes](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/scopes-for-oauth-apps)
+[GitHub contribution collection](https://docs.github.com/en/graphql/reference/users#contributionscollection)
 
-For more repository statistics, use the optional local private metadata collector.
-Keep `GITHUB_VISIBILITY=public` and retain the public-only `GITHUB_TOKEN` binding.
-Create a separate fine-grained PAT for the desired user or organization, with
-only **Metadata: Read**. An organization can enforce its own expiration and
-approval requirements. Use the personal PAT on Flora to collect owner-scoped
-private repository counts, stars, forks, and language bytes. Personal commits,
-PRs, issues and review metrics continue to use the public collectors.
+Add a `github` object to the private `.data/codex-sync.json` created by
+`npm run sync:codex`. Set `username` to the configured GitHub login,
+`credential` to `gh`, and `syncToken` to 32 random bytes encoded as
+hexadecimal. Options `includeForks` and `includeOwnContributions` default to
+true and `affiliations` defaults to OWNER, COLLABORATOR and ORGANIZATION_MEMBER.
+Install just `syncToken` as the Worker’s `GITHUB_PRIVATE_SYNC_TOKEN` secret.
+Run `npm run install:local-sync` to schedule the GitHub and Codex collectors.
+After the new paired GitHub observation is verified, remove any old
+`GITHUB_TOKEN` Worker and build bindings. Repository identities, source code
+and the GitHub OAuth credential stay local. A failed collection leaves the last
+complete signed observation available.
 
-Create a file named `github-private-sync.json` under
-`~/Library/Application Support/CodeStats/` with permissions `0600`.
-Set `origin` to the HTTPS Worker origin, `username` to the configured GitHub
-login, `resourceOwner` to the PAT's owner scope, `token` to the Metadata PAT,
-and `syncToken` to 32 random bytes encoded as hexadecimal. The optional
-`includeForks` boolean must match `GITHUB_INCLUDE_FORKS` and defaults to true.
-Install just the `syncToken` value as the Worker's `GITHUB_PRIVATE_SYNC_TOKEN`
-secret. Run `npm run build:github-private-worker`, then run
-`node bin/github-private-sync.mjs`. The publisher signs the aggregate, checks
-the saved observation, and keeps the PAT and repository identities on Flora.
-Explicit public profiles remain limited to public data.
-[GitHub Metadata permissions](https://docs.github.com/en/rest/authentication/permissions-required-for-fine-grained-personal-access-tokens#repository-permissions-for-metadata).
-
-#### Legacy full activity mode
-
-For the best full card, configure the account name and an owner-bound token.
-Create a [classic PAT](https://github.com/settings/tokens/new) belonging to the
-account in `GITHUB_USERNAME`. For full public/private statistics, select:
-
-- `repo`: repositories and activity visible to the token, including private work.
-- `read:user`: account and activity access; the broader `user` scope covers it.
-- `read:org`: organization membership; broader inherited organization scopes work.
-
-An existing OAuth token with these scopes also works. CodeStats does not provide
-an OAuth login flow. Fine-grained PATs are not a substitute for the current full-mode
-scope checks. Organization SSO and token policies still apply.
-
-The collector makes read requests, although the classic `repo` permission also
-grants write access. `GITHUB_VISIBILITY=all` publishes aggregate counts that can
-include private work, but not private repository names, IDs or code. The reduced
-`public` mode omits extended personal activity and rank data.
+A fine-grained Metadata: Read PAT can read public metadata and permitted private
+metadata for one resource owner. It does not reproduce the historical cross-owner
+and private personal activity coverage. Explicit public profile selectors still
+use separate anonymous GitHub collection.
+[GitHub fine-grained PAT limitations](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens#fine-grained-personal-access-tokens-limitations)
 
 ### WakaTime
 
@@ -352,7 +334,6 @@ also supported. Use `npm run deploy -- --dry-run` for a compile-only check.
 To update one credential through a secure prompt or the dashboard:
 
 ```sh
-npx wrangler secret put GITHUB_TOKEN
 # Only for the services you enabled:
 npx wrangler secret put WAKATIME_TOKEN
 npx wrangler secret put OPENROUTER_SYNC_TOKEN
@@ -375,8 +356,8 @@ compatibility alias for the same command. Wrangler bundles TypeScript itself.
 Use the Node version in `.nvmrc`; leave the repository's bundle settings intact.
 
 The deployment command copies only supported CodeStats settings from the build
-environment into the deployed Worker. Configure provider credentials under
-**Build settings** as Secrets where needed for GitHub, WakaTime and Anthropic.
+environment into the deployed Worker. Only WakaTime and Anthropic credentials
+can be forwarded through the deploy command. GitHub credentials stay local.
 The Codex and OpenRouter sync keys are managed through the runtime. Public settings such as `CODEX_USERNAME` and
 `WAKATIME_USERNAME` are passed as runtime Variables. Cloudflare build-auth tokens
 and unrelated environment values are never forwarded as Worker bindings.
@@ -472,7 +453,8 @@ unless a row says otherwise.
 | Setting | Default / required value | Purpose |
 | --- | --- | --- |
 | `GITHUB_USERNAME` | Empty on Node unless configured | Public account name; token mode must match the owner |
-| `GITHUB_TOKEN` | Optional | Fine-grained public-only PAT in `public` mode or owner-bound classic PAT/OAuth for full private coverage |
+| `GITHUB_TOKEN` | Optional on Node.js | GitHub credential for direct collection on the local Node runtime |
+| `GITHUB_PRIVATE_SYNC_TOKEN` | Optional dedicated runtime secret | Enables signed local collection for the configured profile |
 | `GITHUB_VISIBILITY` | `all` | Public/private aggregates; `public` is reduced mode |
 | `GITHUB_REPOSITORY_AFFILIATIONS` | `OWNER,COLLABORATOR,ORGANIZATION_MEMBER` | Repository inventory filter |
 | `GITHUB_INCLUDE_FORKS` | `true` | Include fork bytes and owned forks' stars |

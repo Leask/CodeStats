@@ -147,6 +147,11 @@ stale. Visiting the Worker does not make old imported data look fresh.
 An optional configured-profile cron also cannot renew that age; a newer bridge
 observation is required. Public ID requests cannot receive or create these imports.
 
+An optional [current-user macOS LaunchAgent](CODEX-LOCAL-SYNC.md) can run the
+local read/upload once per hour and exit. Its explicit installer builds into
+`bin`, reuses the existing installed key and verifies publication. Normal
+Worker deployment and the manual sync command do not install this schedule.
+
 Official reference: [account token usage](https://learn.chatgpt.com/docs/app-server#7-token-usage-chatgpt).
 
 ## OpenRouter
